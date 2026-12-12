@@ -361,7 +361,7 @@ void Label3D::_generate_glyph_surfaces(const Glyph &p_glyph, Vector2 &r_offset, 
 		return;
 	}
 
-	bool msdf = TS->font_is_multichannel_signed_distance_field(p_glyph.font_rid);
+	bool msdf = p_glyph.font_rid.is_valid() && TS->font_is_multichannel_signed_distance_field(p_glyph.font_rid);
 
 	for (int j = 0; j < p_glyph.repeat; j++) {
 		SurfaceKey key = SurfaceKey(tex.get_id(), p_priority, p_outline_size);

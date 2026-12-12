@@ -49,6 +49,11 @@ jobs:
           ENGINE_PLATFORM: ${{ matrix.platform }}
           ENGINE_TARGET: ${{ matrix.target }}
         run: python misc/harbortown/build_engine.py
+      - name: Missing-font Label3D probe
+        if: matrix.target == 'template_debug'
+        env:
+          ENGINE_PLATFORM: ${{ matrix.platform }}
+        run: python misc/harbortown/check_label_missing_glyph.py
       - name: Corrected far-plane probe
         if: matrix.target == 'editor'
         env:
