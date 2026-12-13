@@ -136,7 +136,7 @@ jobs:
           ENGINE_TAG: ${{ github.ref_name }}
         shell: bash
         run: |
-          [[ "$ENGINE_TAG" =~ ^harbortown-4\.8-rc2-[0-9]+$ ]]
+          [[ "$ENGINE_TAG" =~ ^harbortown-[0-9]+\.[0-9]+(\.[0-9]+)?-(stable|rc[0-9]+)-[0-9]+$ ]]
           if gh release view "$ENGINE_TAG" --json tagName >/dev/null 2>&1; then
             echo 'Refusing to overwrite an existing engine release.' >&2
             exit 1
