@@ -8,23 +8,20 @@ on:
         description: Exact source ref to rebuild (empty uses this workflow ref)
         type: string
         default: ""
+      reuse_desktop_run:
+        description: Reuse same-source successful Windows/macOS artifacts; rebuild Linux
+        type: string
+        default: ""
 permissions:
   contents: read
+  actions: read
 env:
   BUILD_NAME: harbortown
 jobs:
   build:
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - {os: ubuntu-24.04, platform: linuxbsd, target: editor}
-          - {os: ubuntu-24.04, platform: linuxbsd, target: template_release}
-          - {os: ubuntu-24.04, platform: linuxbsd, target: template_debug}
-          - {os: windows-latest, platform: windows, target: template_release}
-          - {os: windows-latest, platform: windows, target: template_debug}
-          - {os: macos-26, platform: macos, target: template_release}
-          - {os: macos-26, platform: macos, target: template_debug}
+      matrix: ${{ fromJSON(inputs.reuse_desktop_run != '' && '{"include":[{"os":"ubuntu-22.04","platform":"linuxbsd","target":"editor"},{"os":"ubuntu-22.04","platform":"linuxbsd","target":"template_release"},{"os":"ubuntu-22.04","platform":"linuxbsd","target":"template_debug"}]}' || '{"include":[{"os":"ubuntu-22.04","platform":"linuxbsd","target":"editor"},{"os":"ubuntu-22.04","platform":"linuxbsd","target":"template_release"},{"os":"ubuntu-22.04","platform":"linuxbsd","target":"template_debug"},{"os":"windows-latest","platform":"windows","target":"template_release"},{"os":"windows-latest","platform":"windows","target":"template_debug"},{"os":"macos-26","platform":"macos","target":"template_release"},{"os":"macos-26","platform":"macos","target":"template_debug"}]}') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps:
@@ -77,6 +74,19 @@ jobs:
           ENGINE_PLATFORM: ${{ matrix.platform }}
           ENGINE_TARGET: ${{ matrix.target }}
         run: python misc/harbortown/build_engine.py
+      - name: Check portable Linux ABI
+        if: runner.os == 'Linux'
+        env:
+          ENGINE_TARGET: ${{ matrix.target }}
+        shell: python
+        run: |
+          import os, re, subprocess
+          from pathlib import Path
+          binary = Path("bin") / f"godot.linuxbsd.{os.environ['ENGINE_TARGET']}.x86_64"
+          symbols = subprocess.check_output(["objdump", "-T", str(binary)], text=True)
+          versions = {tuple(map(int, v.split("."))) for v in re.findall(r"GLIBC_([0-9.]+)", symbols)}
+          assert versions and max(versions) <= (2, 35), f"Linux ABI exceeds Ubuntu 22.04: {max(versions)}"
+          print("Linux maximum required glibc:", ".".join(map(str, max(versions))))
       - name: Corrected far-plane probe
         if: matrix.target == 'editor'
         env:
@@ -116,6 +126,51 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.source_ref || github.ref }}
+      - name: Validate reused desktop build source and results
+        if: inputs.reuse_desktop_run != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REUSE_RUN: ${{ inputs.reuse_desktop_run }}
+        shell: python
+        run: |
+          import json, os, re, subprocess
+          def validate(run, jobs, source, repository):
+              assert run["head_sha"] == source, "Reused artifacts must have the exact selected source"
+              assert run["repository"]["full_name"] == repository, "Wrong artifact repository"
+              assert run["path"] == ".github/workflows/harbortown-engine.yml", "Wrong build workflow"
+              expected = {f"build ({host}, {platform}, {target})"
+                          for host, platform in [("windows-latest", "windows"), ("macos-26", "macos")]
+                          for target in ["template_release", "template_debug"]}
+              matches = {job["name"]: job for job in jobs if job["name"] in expected}
+              assert set(matches) == expected, "Reused desktop builds are incomplete"
+              assert all(job["conclusion"] == "success" for job in matches.values()), "Reused desktop build did not pass"
+          repository = os.environ["GITHUB_REPOSITORY"]
+          run_id = os.environ["REUSE_RUN"]
+          assert re.fullmatch(r"[0-9]+", run_id)
+          source = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+          def api(path): return json.loads(subprocess.check_output(["gh", "api", path], text=True))
+          run = api(f"repos/{repository}/actions/runs/{run_id}")
+          jobs = api(f"repos/{repository}/actions/runs/{run_id}/jobs?per_page=100")["jobs"]
+          validate(run, jobs, source, repository)
+          print("Verified same-source desktop artifacts:", source, run_id)
+      - name: Download verified Windows artifacts
+        if: inputs.reuse_desktop_run != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          run-id: ${{ inputs.reuse_desktop_run }}
+          github-token: ${{ github.token }}
+          pattern: engine-windows-*
+          path: harbortown-build
+          merge-multiple: true
+      - name: Download verified macOS artifacts
+        if: inputs.reuse_desktop_run != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          run-id: ${{ inputs.reuse_desktop_run }}
+          github-token: ${{ github.token }}
+          pattern: engine-macos-*
+          path: harbortown-build
+          merge-multiple: true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: engine-*
@@ -123,6 +178,23 @@ jobs:
           merge-multiple: true
       - name: Package exact source revision
         run: GITHUB_SHA=$(git rev-parse HEAD) python3 misc/harbortown/package_engine.py
+      - name: Record build environment provenance
+        env:
+          REUSE_RUN: ${{ inputs.reuse_desktop_run }}
+        shell: python
+        run: |
+          import hashlib, json, os
+          from pathlib import Path
+          out = Path("harbortown-dist")
+          path = out / "engine-build.json"
+          manifest = json.loads(path.read_text())
+          manifest["build_environment"] = {"linux": "ubuntu-22.04", "linux_build_run": os.environ["GITHUB_RUN_ID"],
+                                         "reused_desktop_run": os.environ["REUSE_RUN"] or None,
+                                         "workflow_revision": os.environ["GITHUB_SHA"]}
+          path.write_text(json.dumps(manifest, indent=2) + "\n")
+          (out / "SHA256SUMS").write_text("".join(
+              hashlib.sha256(p.read_bytes()).hexdigest() + "  " + p.name + "\n"
+              for p in sorted(out.iterdir()) if p.is_file() and p.name != "SHA256SUMS"))
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: harbortown-engine-packages
