@@ -3,6 +3,11 @@ on:
   push:
     tags: ['harbortown-4.8-rc2-*']
   workflow_dispatch:
+    inputs:
+      source_ref:
+        description: Exact source ref to rebuild (empty uses this workflow ref)
+        type: string
+        default: ""
 permissions:
   contents: read
 env:
@@ -25,6 +30,8 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.source_ref || github.ref }}
       - uses: ./.github/actions/godot-deps
         with:
           python-version: "3.14"
@@ -55,11 +62,11 @@ jobs:
           XDG_DATA_HOME: ${{ runner.temp }}/engine-probe-profile
         run: |
           set -o pipefail
-          timeout 60s bin/godot.linuxbsd.editor.x86_64 --headless --editor --path misc/harbortown --import 2>&1 | tee import.log
-          timeout 60s xvfb-run -a bin/godot.linuxbsd.editor.x86_64 --path misc/harbortown --script res://occlusion_far_plane_probe.gd -- --expect-fixed 2>&1 | tee probe.log
+          timeout 60s bin/godot.linuxbsd.editor.x86_64 --audio-driver Dummy --headless --editor --path misc/harbortown --import 2>&1 | tee import.log
+          timeout 60s xvfb-run -a bin/godot.linuxbsd.editor.x86_64 --audio-driver Dummy --path misc/harbortown --script res://occlusion_far_plane_probe.gd -- --expect-fixed 2>&1 | tee probe.log
           python3 -m unittest discover -s misc/harbortown -p test_dlss_sdk.py
-          timeout 180s xvfb-run -a bin/godot.linuxbsd.editor.x86_64 --rendering-method gl_compatibility --path misc/harbortown --script res://dlss_probe.gd -- --output="$RUNNER_TEMP/dlss-gl" 2>&1 | tee dlss-gl.log
-          timeout 180s xvfb-run -a bin/godot.linuxbsd.editor.x86_64 --rendering-method forward_plus --rendering-driver vulkan --path misc/harbortown --script res://dlss_probe.gd -- --output="$RUNNER_TEMP/dlss-vulkan" 2>&1 | tee dlss-vulkan.log
+          timeout 180s xvfb-run -a bin/godot.linuxbsd.editor.x86_64 --audio-driver Dummy --rendering-method gl_compatibility --path misc/harbortown --script res://dlss_probe.gd -- --output="$RUNNER_TEMP/dlss-gl" 2>&1 | tee dlss-gl.log
+          timeout 180s xvfb-run -a bin/godot.linuxbsd.editor.x86_64 --audio-driver Dummy --rendering-method forward_plus --rendering-driver vulkan --path misc/harbortown --script res://dlss_probe.gd -- --output="$RUNNER_TEMP/dlss-vulkan" 2>&1 | tee dlss-vulkan.log
           if grep -E "^ERROR:|^SCRIPT ERROR:" import.log probe.log dlss-gl.log dlss-vulkan.log; then exit 1; fi
           test "$(grep -c 'Occlusion far-plane projection' probe.log)" = 2
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -76,13 +83,15 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.source_ref || github.ref }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: engine-*
           path: harbortown-build
           merge-multiple: true
       - name: Package exact source revision
-        run: python3 misc/harbortown/package_engine.py
+        run: GITHUB_SHA=$(git rev-parse HEAD) python3 misc/harbortown/package_engine.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: harbortown-engine-packages
