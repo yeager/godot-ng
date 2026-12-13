@@ -10,6 +10,8 @@ Contributors must disclose material AI involvement and describe what they actual
 
 The optional [DLSS Super Resolution integration](misc/harbortown/DLSS.md) documents build requirements, fallback behavior and the current hardware verification limits.
 
+The [index-resource capacity notes](misc/harbortown/INDEX_CAPACITY.md) describe the large-city startup correction and its allocation/free verification.
+
 Read the [contribution and patch policy](CONTRIBUTING.md). Submit issues and pull requests to this fork. This project's development does not open issues or pull requests against official Godot.
 
 The engine retains the [MIT license](LICENSE.txt), with third-party components governed by their respective notices and licenses. Upstream Godot attribution is preserved below.

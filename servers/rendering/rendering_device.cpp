@@ -10156,7 +10156,13 @@ RenderingDevice::~RenderingDevice() {
 	}
 }
 
-RenderingDevice::RenderingDevice() {
+// Surfaces and their LODs each own an index buffer/array. The larger ceiling
+// reserves chunk-pointer tables; object chunks and GPU buffers allocate on demand.
+RenderingDevice::RenderingDevice() :
+		index_buffer_owner(65536, 4194304),
+		index_array_owner(65536, 4194304) {
+	index_buffer_owner.set_description("RenderingDevice::index_buffer_owner");
+	index_array_owner.set_description("RenderingDevice::index_array_owner");
 	if (singleton == nullptr) {
 		singleton = this;
 	}
