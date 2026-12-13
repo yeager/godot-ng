@@ -1037,6 +1037,8 @@ public:
 	virtual void call_set_vsync_mode(DisplayServerEnums::VSyncMode p_mode, DisplayServerEnums::WindowID p_window) = 0;
 
 	virtual bool is_low_end() const = 0;
+	virtual bool has_dlss_support() const { return false; }
+	virtual bool is_dlss_supported() const { return false; }
 
 	virtual void set_print_gpu_profile(bool p_enable) = 0;
 

@@ -35,6 +35,7 @@
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "core/version.h"
+#include "drivers/ngx/ngx_dlss.h"
 #include "drivers/vulkan/rendering_device_driver_vulkan.h"
 #include "drivers/vulkan/vulkan_hooks.h"
 
@@ -461,6 +462,12 @@ Error RenderingContextDriverVulkan::_initialize_instance_extensions() {
 	}
 
 	// Load instance extensions that are available.
+	for (const CharString &extension : NGXDLSS::required_instance_extensions()) {
+		if (!requested_instance_extensions.has(extension)) {
+			_register_requested_instance_extension(extension, false);
+		}
+	}
+
 	uint32_t instance_extension_count = 0;
 	VkResult err = vkEnumerateInstanceExtensionProperties(nullptr, &instance_extension_count, nullptr);
 	ERR_FAIL_COND_V(err != VK_SUCCESS && err != VK_INCOMPLETE, ERR_CANT_CREATE);

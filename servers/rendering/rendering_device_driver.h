@@ -820,6 +820,8 @@ public:
 	/******************/
 
 	typedef void (*DriverCallback)(RenderingDeviceDriver *p_driver, CommandBufferID p_command_buffer, void *p_userdata);
+	// Only valid inside a driver callback; unsupported drivers return nullptr.
+	virtual void *command_buffer_get_native_handle(CommandBufferID p_command_buffer) { return nullptr; }
 
 	/*****************/
 	/**** QUERIES ****/

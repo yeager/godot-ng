@@ -1944,6 +1944,8 @@ public:
 	void swap_buffers(bool p_present);
 
 	uint32_t get_frame_delay() const;
+	// Internal external-SDK teardown barrier. Never call from a driver callback.
+	void synchronize_external_resources();
 
 	void submit();
 	void sync();

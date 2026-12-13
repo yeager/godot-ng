@@ -8,6 +8,8 @@ Fork-specific development includes **AI-generated and AI-assisted code**. We wel
 
 Contributors must disclose material AI involvement and describe what they actually tested. Maintainers are responsible for accepting changes. Unverified hardware support, benchmark gains and experimental features must be labelled honestly.
 
+The optional [DLSS Super Resolution integration](misc/harbortown/DLSS.md) documents build requirements, fallback behavior and the current hardware verification limits.
+
 Read the [contribution and patch policy](CONTRIBUTING.md). Submit issues and pull requests to this fork. This project's development does not open issues or pull requests against official Godot.
 
 The engine retains the [MIT license](LICENSE.txt), with third-party components governed by their respective notices and licenses. Upstream Godot attribution is preserved below.

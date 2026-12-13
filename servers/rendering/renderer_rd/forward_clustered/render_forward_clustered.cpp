@@ -90,6 +90,12 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_voxelgi() 
 	}
 }
 
+void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_dlss(RendererRD::DLSSEffect *p_effect) {
+	if (dlss_context.is_null()) {
+		dlss_context = p_effect->create_context(render_buffers->get_internal_size(), render_buffers->get_target_size(), render_buffers->get_base_data_format());
+	}
+}
+
 void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_fsr2(RendererRD::FSR2Effect *p_effect) {
 	if (fsr2_context == nullptr) {
 		fsr2_context = p_effect->create_context(render_buffers->get_internal_size(), render_buffers->get_target_size());
@@ -130,6 +136,8 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::free_data() {
 		memdelete(cluster_builder);
 		cluster_builder = nullptr;
 	}
+
+	dlss_context.unref();
 
 	if (fsr2_context) {
 		memdelete(fsr2_context);
@@ -1780,6 +1788,8 @@ void RenderForwardClustered::_process_sss(Ref<RenderSceneBuffersRD> p_render_buf
 }
 
 void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Color &p_default_bg_color) {
+	NGXDLSS::advance_frame(RSG::rasterizer->get_frame_number());
+	dlss_effect->begin_frame();
 	scene_state.used_uniform_buffer_count = 0;
 
 	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
@@ -1862,10 +1872,14 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	enum {
 		SCALE_NONE,
 		SCALE_FSR2,
+		SCALE_DLSS,
 		SCALE_MFX,
 	} scale_type = SCALE_NONE;
 
 	switch (rb->get_scaling_3d_mode()) {
+		case RSE::VIEWPORT_SCALING_3D_MODE_DLSS:
+			scale_type = SCALE_DLSS;
+			break;
 		case RSE::VIEWPORT_SCALING_3D_MODE_FSR2:
 			scale_type = SCALE_FSR2;
 			break;
@@ -2608,6 +2622,28 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 				fsr2_effect->upscale(params);
 			}
 
+			RD::get_singleton()->draw_command_end_label();
+		} else if (scale_type == SCALE_DLSS) {
+			rb_data->ensure_dlss(dlss_effect);
+			RendererRD::DLSSEffect::Parameters params;
+			params.context = rb_data->get_dlss_context();
+			params.color = rb->get_internal_texture(0);
+			params.depth = rb->get_depth_texture(0);
+			params.velocity = rb->get_velocity_buffer(false, 0);
+			params.output = rb->get_upscaled_texture(0);
+			params.jitter = p_render_data->scene_data->taa_jitter * Vector2(rb->get_internal_size()) * .5f;
+			params.delta_time = float(time_step);
+			Projection correction;
+			correction.set_depth_correction(true, true, false);
+			const Projection &previous_projection = p_render_data->scene_data->prev_cam_projection;
+			const Projection &projection = p_render_data->scene_data->cam_projection;
+			const Transform3D &previous = p_render_data->scene_data->prev_cam_transform;
+			const Transform3D &current = p_render_data->scene_data->cam_transform;
+			params.reprojection = (correction * previous_projection) * previous.affine_inverse() * current * (correction * projection).inverse();
+			params.reset = previous.origin.distance_squared_to(current.origin) > 25.0f || previous.basis.get_column(2).dot(current.basis.get_column(2)) < .8f;
+			RD::get_singleton()->draw_command_begin_label("DLSS Super Resolution");
+			RENDER_TIMESTAMP("DLSS Super Resolution");
+			dlss_effect->upscale(params);
 			RD::get_singleton()->draw_command_end_label();
 		} else if (scale_type == SCALE_MFX) {
 #ifdef METAL_MFXTEMPORAL_ENABLED
@@ -5388,6 +5424,7 @@ RenderForwardClustered::RenderForwardClustered() {
 
 	taa = memnew(RendererRD::TAA);
 	fsr2_effect = memnew(RendererRD::FSR2Effect);
+	dlss_effect = memnew(RendererRD::DLSSEffect);
 	ss_effects = memnew(RendererRD::SSEffects);
 #ifdef METAL_MFXTEMPORAL_ENABLED
 	motion_vectors_store = memnew(RendererRD::MotionVectorsStore);
@@ -5406,6 +5443,10 @@ RenderForwardClustered::~RenderForwardClustered() {
 		taa = nullptr;
 	}
 
+	if (dlss_effect) {
+		memdelete(dlss_effect);
+		dlss_effect = nullptr;
+	}
 	if (fsr2_effect) {
 		memdelete(fsr2_effect);
 		fsr2_effect = nullptr;

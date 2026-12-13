@@ -61,6 +61,8 @@ if env["opengl3"]:
     SConscript("gles3/SCsub")
     SConscript("egl/SCsub")
 
+SConscript("ngx/SCsub")
+
 # Input drivers
 if env["sdl"] and env["platform"] in ["linuxbsd", "macos", "windows", "ios", "visionos"]:
     # TODO: Evaluate support for Android and Web.

@@ -8,19 +8,31 @@ import re
 import shutil
 import zipfile
 
+from dlss_sdk import verify_staged_runtime
+
 source = os.environ["GITHUB_SHA"]
 assert re.fullmatch(r"[0-9a-f]{40}", source)
-version = "4.8.rc2_harbortown1"
+version = "4.8.rc2_harbortown2"
 inputs = Path("harbortown-build")
 out = Path("harbortown-dist")
 out.mkdir()
 editor = inputs / "godot-harbortown-linux.x86_64"
 assert editor.read_bytes()[:4] == b"\x7fELF"
 editor.chmod(0o755)
+runtimes = {}
+for platform in ("linuxbsd", "windows"):
+    directory = inputs / "dlss" / platform
+    verify_staged_runtime(directory, platform)
+    files = sorted(directory.iterdir())
+    assert len(files) == 3 and all(file.is_file() for file in files), directory
+    runtimes[platform] = files
+
 with zipfile.ZipFile(out / "godot-harbortown-linux-x86_64.zip", "w", zipfile.ZIP_DEFLATED) as archive:
     archive.write(editor, editor.name)
     archive.write("LICENSE.txt", "LICENSE.txt")
     archive.write("COPYRIGHT.txt", "COPYRIGHT.txt")
+    for file in runtimes["linuxbsd"]:
+        archive.write(file, file.name)
 work = out / "template-work"
 app = work / "macos_template.app"
 shutil.copytree("misc/dist/macos_template.app", app)
@@ -55,13 +67,23 @@ with zipfile.ZipFile(out / "godot-harbortown-export-templates.tpz", "w", zipfile
     for dll in sorted(inputs.glob("*.dll")):
         archive.write(dll, "templates/" + dll.name)
     archive.write(work / "macos.zip", "templates/macos.zip")
+    for platform, files in runtimes.items():
+        for file in files:
+            archive.write(file, f"templates/dlss/{platform}/{file.name}")
 shutil.rmtree(work)
 for archive_path in out.iterdir():
     with zipfile.ZipFile(archive_path) as archive:
         assert all(not n.startswith("/") and ".." not in Path(n).parts for n in archive.namelist())
         assert archive.testzip() is None
-manifest = {"repository": "yeager/godot-harbortown", "source_revision": source,
+manifest = {"repository": "yeager/godot-ng", "source_revision": source,
             "template_version": version, "assets": {}}
+sdk = json.loads(Path("misc/harbortown/dlss_sdk.json").read_text())
+manifest["dlss"] = {
+    "sdk_revision": sdk["revision"], "super_resolution": True,
+    "frame_generation": False, "ray_reconstruction": False,
+    "linux_editor_files": [file.name for file in runtimes["linuxbsd"]],
+    "runtime_files": {platform: [file.name for file in files] for platform, files in runtimes.items()},
+}
 for file in sorted(out.iterdir()):
     manifest["assets"][file.name] = {"sha256": hashlib.sha256(file.read_bytes()).hexdigest(),
                                     "size": file.stat().st_size}

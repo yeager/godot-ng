@@ -5,6 +5,8 @@ from pathlib import Path
 import shutil
 import subprocess
 
+from dlss_sdk import fetch_sdk, stage_runtime
+
 platform = os.environ["ENGINE_PLATFORM"]
 target = os.environ["ENGINE_TARGET"]
 assert platform in {"linuxbsd", "windows", "macos"}
@@ -12,9 +14,18 @@ assert target in {"editor", "template_release", "template_debug"}
 out = Path("harbortown-build")
 out.mkdir(exist_ok=True)
 mode = target.removeprefix("template_")
+sdk = None
+if platform in {"linuxbsd", "windows"}:
+    sdk = Path(os.environ.get("RUNNER_TEMP", str(Path.home() / ".cache"))) / "godot-ng-dlss-sdk"
+    fetch_sdk(sdk, platform)
+    stage_runtime(sdk, Path("bin"), platform)
+    stage_runtime(sdk, out / "dlss" / platform, platform)
+
 for arch in (["x86_64", "arm64"] if platform == "macos" else ["x86_64"]):
     command = ["scons", f"platform={platform}", f"target={target}", f"arch={arch}",
                "debug_symbols=no", "lto=none", "-j2"]
+    if sdk is not None:
+        command.append(f"ngx_sdk_path={sdk.resolve()}")
     if target != "template_release":
         command.append("disable_path_overrides=no")
     if platform == "macos" and arch == "x86_64":
@@ -40,8 +51,10 @@ for arch in (["x86_64", "arm64"] if platform == "macos" else ["x86_64"]):
         run = subprocess.run([str(binary.resolve()), "--headless", "--version"],
                              check=True, capture_output=True, text=True)
         print(run.stdout)
-        assert "4.8.rc2_harbortown1.harbortown" in run.stdout
+        assert "4.8.rc2_harbortown2.harbortown" in run.stdout
 if platform == "windows":
     for dll in Path("bin").rglob("*.dll"):
+        if dll.name == "nvngx_dlss.dll":
+            continue
         name = dll.name if ".x86_64." in dll.name else dll.stem + ".x86_64.dll"
         shutil.copy2(dll, out / name)

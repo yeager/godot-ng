@@ -1,0 +1,26 @@
+#!/usr/bin/env python
+from misc.utility.scons_hints import *
+
+Import("env")
+
+backend = env.Clone()
+if env["ngx_sdk_path"]:
+    from pathlib import Path
+    sdk = Path(env["ngx_sdk_path"]).resolve()
+    if env["platform"] not in ["linuxbsd", "windows"] or env["arch"] != "x86_64" or not env["vulkan"]:
+        raise ValueError("NGX DLSS currently requires desktop Vulkan on Linux/Windows x86_64")
+    if not (sdk / "include/nvsdk_ngx_vk.h").is_file() or not (sdk / "LICENSE.txt").is_file():
+        raise ValueError("ngx_sdk_path must point to an NVIDIA DLSS SDK including its license")
+    backend.Append(CPPDEFINES=["NGX_DLSS_ENABLED"])
+    backend.Prepend(CPPPATH=[str(sdk / "include"), "#thirdparty/vulkan/include"])
+    if env["platform"] == "linuxbsd":
+        library = sdk / "lib/Linux_x86_64/libnvsdk_ngx.a"
+    else:
+        if not env.msvc:
+            raise ValueError("Windows NGX DLSS builds currently require MSVC")
+        library = sdk / ("lib/Windows_x86_64/x64/nvsdk_ngx_s.lib" if env["use_static_cpp"] else "lib/Windows_x86_64/x64/nvsdk_ngx_d.lib")
+    if not library.is_file():
+        raise ValueError(f"Missing NVIDIA NGX SDK library: {library}")
+    env.Append(LIBS=[env.File(str(library))])
+
+backend.add_source_files(env.drivers_sources, "*.cpp")

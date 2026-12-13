@@ -34,6 +34,7 @@
 #include "core/config/project_settings.h"
 #include "core/os/os.h"
 #include "core/templates/fixed_vector.h"
+#include "drivers/ngx/ngx_dlss.h"
 #include "drivers/vulkan/vulkan_hooks.h"
 
 #include <thirdparty/misc/smolv.h>
@@ -628,6 +629,12 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
 	}
 
 	_register_requested_device_extension(VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME, false);
+
+	for (const CharString &extension : NGXDLSS::required_device_extensions()) {
+		if (!requested_device_extensions.has(extension)) {
+			_register_requested_device_extension(extension, false);
+		}
+	}
 
 	uint32_t device_extension_count = 0;
 	VkResult err = vkEnumerateDeviceExtensionProperties(physical_device, nullptr, &device_extension_count, nullptr);
@@ -3506,6 +3513,11 @@ void RenderingDeviceDriverVulkan::command_pool_free(CommandPoolID p_cmd_pool) {
 }
 
 // ----- BUFFER -----
+
+void *RenderingDeviceDriverVulkan::command_buffer_get_native_handle(CommandBufferID p_command_buffer) {
+	const CommandBufferInfo *info = reinterpret_cast<const CommandBufferInfo *>(p_command_buffer.id);
+	return info ? reinterpret_cast<void *>(info->vk_command_buffer) : nullptr;
+}
 
 RDD::CommandBufferID RenderingDeviceDriverVulkan::command_buffer_create(CommandPoolID p_cmd_pool) {
 	DEV_ASSERT(p_cmd_pool);

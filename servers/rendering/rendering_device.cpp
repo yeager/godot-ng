@@ -8144,6 +8144,12 @@ void RenderingDevice::swap_buffers(bool p_present) {
 	_begin_frame(true);
 }
 
+void RenderingDevice::synchronize_external_resources() {
+	ERR_RENDER_THREAD_GUARD();
+	ERR_FAIL_COND(draw_list.active || compute_list.active || raytracing_list.active);
+	_flush_and_stall_for_all_frames();
+}
+
 void RenderingDevice::submit() {
 	ERR_RENDER_THREAD_GUARD();
 	ERR_FAIL_COND_MSG(is_main_instance, "Only local devices can submit and sync.");

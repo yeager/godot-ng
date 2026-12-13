@@ -33,6 +33,7 @@
 #include "core/object/callable_mp.h"
 #include "core/os/os.h"
 #include "core/profiling/profiling.h"
+#include "drivers/ngx/ngx_dlss.h"
 #include "servers/display/display_server.h"
 #include "servers/rendering/renderer_canvas_cull.h"
 #include "servers/rendering/renderer_scene_cull.h"
@@ -474,4 +475,12 @@ RenderingServerDefault::RenderingServerDefault(bool p_create_thread) {
 }
 
 RenderingServerDefault::~RenderingServerDefault() {
+}
+
+bool RenderingServerDefault::has_dlss_support() const {
+	return NGXDLSS::is_compiled();
+}
+
+bool RenderingServerDefault::is_dlss_supported() const {
+	return NGXDLSS::is_supported();
 }
