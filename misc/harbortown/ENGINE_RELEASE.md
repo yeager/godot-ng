@@ -1,6 +1,8 @@
-Godot-ng 4.8 RC 2, Harbortown engine build 2.
+Godot-ng 4.8 RC 2, Harbortown engine build 3.
 
-Adds optional NVIDIA DLSS Super Resolution through NGX for the Forward+ Vulkan renderer on Linux x86_64 and Windows x86_64. The matched editor/templates include release DLSS runtimes with their NVIDIA license and checksum provenance. SDK source and static libraries are not included in the archives. The source also builds without the optional SDK.
+Fixes large-city startup exhaustion of index-buffer/index-array RID pools. Both pools now allow 4194304 resources with on-demand object/GPU allocation. A local city replay crossed the former ceiling without errors and released its index resources; two 270000-resource lifecycle cycles also passed. This correction does not establish an FPS improvement.
+
+Retains optional NVIDIA DLSS Super Resolution through NGX for the Forward+ Vulkan renderer on Linux x86_64 and Windows x86_64. The matched editor/templates include release DLSS runtimes with their NVIDIA license and checksum provenance. SDK source and static libraries are not included in the archives. The source also builds without the optional SDK.
 
 Includes capability queries, ordinary-rendering fallback, per-viewport accumulation state, motion-vector decoding and GPU-safe resource retirement. Existing scaling enum values are preserved. This does not enable frame generation or ray reconstruction.
 

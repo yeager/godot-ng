@@ -12,7 +12,6 @@ permissions:
   contents: read
 env:
   BUILD_NAME: harbortown
-  GODOT_VERSION_STATUS: rc2_harbortown2
 jobs:
   build:
     strategy:
@@ -35,6 +34,21 @@ jobs:
       - uses: ./.github/actions/godot-deps
         with:
           python-version: "3.14"
+      - name: Read version from selected source
+        shell: python
+        run: |
+          import ast, os, re
+          from pathlib import Path
+          tree = ast.parse(Path("misc/harbortown/package_engine.py").read_text())
+          versions = [ast.literal_eval(node.value) for node in tree.body
+                      if isinstance(node, ast.Assign)
+                      and any(isinstance(target, ast.Name) and target.id == "version" for target in node.targets)]
+          assert len(versions) == 1
+          match = re.fullmatch(r"4\.8\.(rc2_harbortown[0-9]+)", versions[0])
+          assert match, "Selected source must declare its exact Harbortown template version"
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as output:
+              output.write("GODOT_VERSION_STATUS=" + match[1] + "\n")
+          print("Building selected source version:", versions[0])
       - name: Linux dependencies
         if: runner.os == 'Linux'
         run: |
@@ -52,6 +66,7 @@ jobs:
         if: runner.os == 'macOS'
         run: sh misc/scripts/install_vulkan_sdk_macos.sh
       - name: Build and stage
+        id: native
         env:
           ENGINE_PLATFORM: ${{ matrix.platform }}
           ENGINE_TARGET: ${{ matrix.target }}
@@ -67,9 +82,15 @@ jobs:
           python3 -m unittest discover -s misc/harbortown -p test_dlss_sdk.py
           timeout 180s xvfb-run -a bin/godot.linuxbsd.editor.x86_64 --audio-driver Dummy --rendering-method gl_compatibility --path misc/harbortown --script res://dlss_probe.gd -- --output="$RUNNER_TEMP/dlss-gl" 2>&1 | tee dlss-gl.log
           timeout 180s xvfb-run -a bin/godot.linuxbsd.editor.x86_64 --audio-driver Dummy --rendering-method forward_plus --rendering-driver vulkan --path misc/harbortown --script res://dlss_probe.gd -- --output="$RUNNER_TEMP/dlss-vulkan" 2>&1 | tee dlss-vulkan.log
-          if grep -E "^ERROR:|^SCRIPT ERROR:" import.log probe.log dlss-gl.log dlss-vulkan.log; then exit 1; fi
+          : > index-capacity.log
+          if [[ -f misc/harbortown/index_capacity_probe.gd ]]; then
+            timeout 240s xvfb-run -a bin/godot.linuxbsd.editor.x86_64 --audio-driver Dummy --rendering-method forward_plus --rendering-driver vulkan --path misc/harbortown --script res://index_capacity_probe.gd 2>&1 | tee index-capacity.log
+            grep -Fx "RD index capacity/reuse probe passed" index-capacity.log
+          fi
+          if grep -E "^ERROR:|^SCRIPT ERROR:" import.log probe.log dlss-gl.log dlss-vulkan.log index-capacity.log; then exit 1; fi
           test "$(grep -c 'Occlusion far-plane projection' probe.log)" = 2
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ !cancelled() && steps.native.outcome == 'success' }}
         with:
           name: engine-${{ matrix.platform }}-${{ matrix.target }}
           path: harbortown-build/

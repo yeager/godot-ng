@@ -12,7 +12,7 @@ from dlss_sdk import verify_staged_runtime
 
 source = os.environ["GITHUB_SHA"]
 assert re.fullmatch(r"[0-9a-f]{40}", source)
-version = "4.8.rc2_harbortown2"
+version = "4.8.rc2_harbortown3"
 inputs = Path("harbortown-build")
 out = Path("harbortown-dist")
 out.mkdir()
