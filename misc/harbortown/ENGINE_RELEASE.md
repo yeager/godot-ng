@@ -1,4 +1,6 @@
-Godot-ng 4.8 RC 2, Harbortown engine build 4.
+Godot-ng 4.8 stable, Harbortown stable engine build 1.
+
+Updates the engine base through a preserving merge onto official Godot 4.8-stable (6b1d9928daae3867beddb1110a99468b4b09cf34), released on December 10, 2026. Retains the fork’s optional NGX Super Resolution, index-resource capacity, perspective occlusion correction, VRS conversion fixes and AI/open contribution policy. Uses a new stable-specific template identity; older RC2 engine releases are unchanged. Exact upstream and fork source revisions are recorded in the build manifest.
 
 Corrects the documented VRS palette conversion: 85/85/0 now encodes 2x2 fragment shading, and density-map output uses reciprocal fragment sizes. Exposes attachment-VRS and multiview capability flags to scripts without changing enum values. Production-shader GPU tests cover 16 input colors in both ordinary and two-view passes; the former shader fails the same test. This verifies conversion, not actual attachment-VRS execution or game performance.
 

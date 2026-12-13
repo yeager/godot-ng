@@ -13,7 +13,7 @@ from windows_runtime import verify as verify_windows_runtime
 
 source = os.environ["GITHUB_SHA"]
 assert re.fullmatch(r"[0-9a-f]{40}", source)
-version = "4.8.rc2_harbortown4"
+version = "4.8.stable_harbortown1"
 inputs = Path("harbortown-build")
 windows_license, windows_provenance = verify_windows_runtime(inputs)
 out = Path("harbortown-dist")
@@ -81,6 +81,8 @@ for archive_path in out.iterdir():
         assert archive.testzip() is None
 manifest = {"repository": "yeager/godot-ng", "source_revision": source,
             "template_version": version, "assets": {}}
+manifest["upstream"] = {"repository": "godotengine/godot", "tag": "4.8-stable",
+                        "source_revision": "6b1d9928daae3867beddb1110a99468b4b09cf34"}
 manifest["windows_runtime"] = json.loads(windows_provenance.read_text())
 sdk = json.loads(Path("misc/harbortown/dlss_sdk.json").read_text())
 manifest["dlss"] = {

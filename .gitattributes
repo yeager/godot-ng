@@ -21,3 +21,6 @@ misc/msvs/* eol=crlf
 *.png binary
 *.ttf binary
 *.tza binary
+
+# Unified-diff context in the upstream xatlas patch contains required trailing spaces.
+thirdparty/xatlas/patches/*.patch whitespace=-blank-at-eol,-space-before-tab

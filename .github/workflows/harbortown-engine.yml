@@ -1,7 +1,7 @@
 name: Harbortown engine builds
 on:
   push:
-    tags: ['harbortown-4.8-rc2-*']
+    tags: ['harbortown-[0-9]*']
   workflow_dispatch:
     inputs:
       source_ref:
@@ -44,10 +44,16 @@ jobs:
                       if isinstance(node, ast.Assign)
                       and any(isinstance(target, ast.Name) and target.id == "version" for target in node.targets)]
           assert len(versions) == 1
-          match = re.fullmatch(r"4\.8\.(rc2_harbortown[0-9]+)", versions[0])
+          match = re.fullmatch(r"([0-9]+\.[0-9]+(?:\.[0-9]+)?)\.((?:stable|rc[0-9]+)_harbortown[0-9]+)", versions[0])
           assert match, "Selected source must declare its exact Harbortown template version"
+          upstream = {node.targets[0].id: ast.literal_eval(node.value)
+                      for node in ast.parse(Path("version.py").read_text()).body
+                      if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)}
+          base = f"{upstream['major']}.{upstream['minor']}" + (f".{upstream['patch']}" if upstream['patch'] else "")
+          assert match[1] == base, "Template version and upstream source version disagree"
+          assert match[2].startswith(upstream["status"]), "Template status and upstream source status disagree"
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as output:
-              output.write("GODOT_VERSION_STATUS=" + match[1] + "\n")
+              output.write("GODOT_VERSION_STATUS=" + match[2] + "\n")
           print("Building selected source version:", versions[0])
       - name: Linux dependencies
         if: runner.os == 'Linux'

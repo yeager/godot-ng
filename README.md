@@ -1,6 +1,6 @@
 # godot-ng
 
-An independent Godot Engine fork focused on Harbortown Rollabout and practical rendering performance. Development, bug reports and patches belong in [yeager/godot-ng](https://github.com/yeager/godot-ng).
+An independent Godot Engine fork focused on Harbortown Rollabout and practical rendering performance. The current engine base is official Godot **4.8 stable** (December 10, 2026). Development, bug reports and patches belong in [yeager/godot-ng](https://github.com/yeager/godot-ng).
 
 VRS palette correctness and capability exposure are documented in [misc/harbortown/VRS.md](misc/harbortown/VRS.md).
 
