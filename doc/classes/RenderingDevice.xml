@@ -2832,6 +2832,12 @@
 		<constant name="PIPELINE_SPECIALIZATION_CONSTANT_TYPE_FLOAT" value="2" enum="PipelineSpecializationConstantType">
 			Floating-point specialization constant.
 		</constant>
+		<constant name="SUPPORTS_MULTIVIEW" value="0" enum="Features">
+			The device supports rendering multiple views in a single render pass. Query with [method has_feature] before creating multiview framebuffers.
+		</constant>
+		<constant name="SUPPORTS_ATTACHMENT_VRS" value="2" enum="Features">
+			The device supports an attachment-based variable rate shading method. Metal rasterization rate maps are reported separately by [constant SUPPORTS_RASTERIZATION_RATE_MAP].
+		</constant>
 		<constant name="SUPPORTS_METALFX_SPATIAL" value="3" enum="Features">
 			Support for MetalFX spatial upscaling.
 		</constant>

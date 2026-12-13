@@ -9,11 +9,13 @@ import shutil
 import zipfile
 
 from dlss_sdk import verify_staged_runtime
+from windows_runtime import verify as verify_windows_runtime
 
 source = os.environ["GITHUB_SHA"]
 assert re.fullmatch(r"[0-9a-f]{40}", source)
-version = "4.8.rc2_harbortown3"
+version = "4.8.rc2_harbortown4"
 inputs = Path("harbortown-build")
+windows_license, windows_provenance = verify_windows_runtime(inputs)
 out = Path("harbortown-dist")
 out.mkdir()
 editor = inputs / "godot-harbortown-linux.x86_64"
@@ -53,6 +55,8 @@ with zipfile.ZipFile(out / "godot-harbortown-export-templates.tpz", "w", zipfile
     archive.writestr("templates/version.txt", version + "\n")
     archive.write("LICENSE.txt", "templates/LICENSE.txt")
     archive.write("COPYRIGHT.txt", "templates/COPYRIGHT.txt")
+    archive.write(windows_license, "templates/MICROSOFT-D3D12-LICENSE.txt")
+    archive.write(windows_provenance, "templates/MICROSOFT-D3D12-PROVENANCE.json")
     for mode in ("release", "debug"):
         for name in (f"linux_{mode}.x86_64", f"windows_{mode}_x86_64.exe"):
             file = inputs / name
@@ -77,6 +81,7 @@ for archive_path in out.iterdir():
         assert archive.testzip() is None
 manifest = {"repository": "yeager/godot-ng", "source_revision": source,
             "template_version": version, "assets": {}}
+manifest["windows_runtime"] = json.loads(windows_provenance.read_text())
 sdk = json.loads(Path("misc/harbortown/dlss_sdk.json").read_text())
 manifest["dlss"] = {
     "sdk_revision": sdk["revision"], "super_resolution": True,

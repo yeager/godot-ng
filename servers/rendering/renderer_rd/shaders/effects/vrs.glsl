@@ -67,16 +67,16 @@ void main() {
 	vec2 uv = uv_interp;
 #endif
 
-	// Input is standardized. R for X, G for Y, 0.0 (0) = 1, 0.33 (85) = 2, 0.66 (170) = 3, 1.0 (255) = 8
+	// Standardized logarithmic rates: 0, 85, 170, 255 encode 1, 2, 4, 8 pixels per axis.
 	vec4 color = textureLod(source_color, uv, 0.0);
+	vec2 rate = clamp(floor(color.rg * 3.0 + 0.1), vec2(0.0), vec2(3.0));
 
 #ifdef SPLIT_RG
-	// Density map for VRS according to VK_EXT_fragment_density_map, we can use as is.
-	frag_color = max(vec2(1.0f) - color.rg, vec2(1.0f / 255.0f));
+	// Fragment density is the reciprocal of the requested fragment size on each axis.
+	frag_color = exp2(-rate);
 #else
 	// Output image shading rate image for VRS according to VK_KHR_fragment_shading_rate.
-	color.r = clamp(floor(color.r * params.max_texel_factor + 0.1), 0.0, params.max_texel_factor);
-	color.g = clamp(floor(color.g * params.max_texel_factor + 0.1), 0.0, params.max_texel_factor);
+	color.rg = min(rate, vec2(params.max_texel_factor));
 
 	// Note 1x4, 4x1, 1x8, 8x1, 2x8 and 8x2 are not supported:
 	if (color.r < (color.g - 1.0)) {

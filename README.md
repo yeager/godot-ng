@@ -2,6 +2,8 @@
 
 An independent Godot Engine fork focused on Harbortown Rollabout and practical rendering performance. Development, bug reports and patches belong in [yeager/godot-ng](https://github.com/yeager/godot-ng).
 
+VRS palette correctness and capability exposure are documented in [misc/harbortown/VRS.md](misc/harbortown/VRS.md).
+
 ## AI code disclosure and open patch policy
 
 Fork-specific development includes **AI-generated and AI-assisted code**. We welcome patches written by people, with AI assistance, or by AI agents. Contributions are assessed on correctness, maintainability, performance, licensing and reproducible evidence. AI involvement alone is not a reason to reject a patch, and generated code does not bypass review.

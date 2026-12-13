@@ -1,4 +1,8 @@
-Godot-ng 4.8 RC 2, Harbortown engine build 3.
+Godot-ng 4.8 RC 2, Harbortown engine build 4.
+
+Corrects the documented VRS palette conversion: 85/85/0 now encodes 2x2 fragment shading, and density-map output uses reciprocal fragment sizes. Exposes attachment-VRS and multiview capability flags to scripts without changing enum values. Production-shader GPU tests cover 16 input colors in both ordinary and two-view passes; the former shader fails the same test. This verifies conversion, not actual attachment-VRS execution or game performance.
+
+Windows templates include pinned Microsoft Direct3D 12 runtime license/provenance. Packaging rejects missing, modified, symlinked or unlisted DLLs and mismatched notices before creating archives.
 
 Fixes large-city startup exhaustion of index-buffer/index-array RID pools. Both pools now allow 4194304 resources with on-demand object/GPU allocation. A local city replay crossed the former ceiling without errors and released its index resources; two 270000-resource lifecycle cycles also passed. This correction does not establish an FPS improvement.
 
