@@ -1,3 +1,19 @@
+# godot-ng
+
+An independent Godot Engine fork focused on Harbortown Rollabout and practical rendering performance. Development, bug reports and patches belong in [yeager/godot-ng](https://github.com/yeager/godot-ng).
+
+## AI code disclosure and open patch policy
+
+Fork-specific development includes **AI-generated and AI-assisted code**. We welcome patches written by people, with AI assistance, or by AI agents. Contributions are assessed on correctness, maintainability, performance, licensing and reproducible evidence. AI involvement alone is not a reason to reject a patch, and generated code does not bypass review.
+
+Contributors must disclose material AI involvement and describe what they actually tested. Maintainers are responsible for accepting changes. Unverified hardware support, benchmark gains and experimental features must be labelled honestly.
+
+Read the [contribution and patch policy](CONTRIBUTING.md). Submit issues and pull requests to this fork. This project's development does not open issues or pull requests against official Godot.
+
+The engine retains the [MIT license](LICENSE.txt), with third-party components governed by their respective notices and licenses. Upstream Godot attribution is preserved below.
+
+---
+
 # Godot Engine
 
 <p align="center">
