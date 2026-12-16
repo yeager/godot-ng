@@ -1,22 +1,50 @@
 # godot-ng
 
-An independent Godot Engine fork focused on Harbortown Rollabout and practical rendering performance. The current engine base is official Godot **4.8 stable** (December 10, 2026). Development, bug reports and patches belong in [yeager/godot-ng](https://github.com/yeager/godot-ng).
+An independent [Godot Engine](https://godotengine.org) fork for [Harbortown Rollabout](https://github.com/yeager/harbortownrollabout), focused on rendering correctness, practical performance and reproducible engine improvements. The engine is based on **Godot 4.8 stable**. This fork is maintained in [yeager/godot-ng](https://github.com/yeager/godot-ng) and is not an official Godot distribution.
 
-VRS palette correctness and capability exposure are documented in [misc/harbortown/VRS.md](misc/harbortown/VRS.md).
+## What has changed
 
-## AI code disclosure and open patch policy
+The following changes are present in this repository. Implemented functionality and its verification limits are listed separately so that a compiled feature is not mistaken for proven hardware support or an FPS gain.
 
-Fork-specific development includes **AI-generated and AI-assisted code**. We welcome patches written by people, with AI assistance, or by AI agents. Contributions are assessed on correctness, maintainability, performance, licensing and reproducible evidence. AI involvement alone is not a reason to reject a patch, and generated code does not bypass review.
+| Change | Behavior and verification |
+| --- | --- |
+| **Perspective occlusion far plane** | Corrects the ray's far limit for a camera-space far plane, preventing corner objects from disappearing without a blocking occluder. Orthographic rays are unchanged. The asset-free regression and local camera checks are described in the [historical occlusion notes](HARBORTOWN.md). Those notes describe the original RC2 experiment; the current base is stable 4.8. |
+| **Large-scene index-resource capacity** | Raises the index-buffer and index-array RID pool ceilings to 4,194,304 with on-demand allocation. The [capacity notes and lifecycle probe](misc/harbortown/INDEX_CAPACITY.md) document crossing the former limit and releasing resources. This is a startup/capacity correction, not an FPS result. |
+| **VRS palette conversion and capability queries** | Corrects the documented fragment-shading-rate palette and reciprocal density-map encoding; exposes attachment-VRS and multiview capability enums to scripts. [Production-shader conversion tests](misc/harbortown/VRS.md) cover ordinary and two-view output. Actual attachment-VRS execution, XR output and performance still need hardware validation. |
+| **Optional DLSS Super Resolution** | Adds NVIDIA NGX integration for desktop **Forward+ Vulkan** on Linux and Windows x86_64, with capability queries, ordinary-rendering fallback, motion-vector decoding and GPU-safe resource retirement. [DLSS documentation](misc/harbortown/DLSS.md) distinguishes non-RTX fallback tests from actual RTX feature evaluation, which remains unverified. Frame Generation and Ray Reconstruction are not implemented. |
+| **Matched desktop build workflow** | Builds a Linux editor and matching debug/release export templates for Linux, Windows and macOS, with a fork-specific template identity, source manifest and checksums. Linux builds target the Ubuntu 22.04 ABI baseline. [The workflow](.github/workflows/harbortown-engine.yml) checks the required glibc version and permits desktop artifact reuse only after verifying the exact source, workflow and successful jobs. |
+| **Packaging integrity and licensing** | Pins external runtime versions/checksums and includes their license/provenance notices. Windows runtime checks reject missing, modified, symlinked or unlisted DLLs and mismatched notices. Engine releases are staged as drafts for archive inspection. See [runtime verification](misc/harbortown/VRS.md) and [engine release notes](misc/harbortown/ENGINE_RELEASE.md). |
+| **Fork contribution policy** | Explicitly welcomes human-written, AI-assisted and AI-generated patches, with disclosure, maintainer review and the same technical and licensing standards. See [CONTRIBUTING.md](CONTRIBUTING.md). |
 
-Contributors must disclose material AI involvement and describe what they actually tested. Maintainers are responsible for accepting changes. Unverified hardware support, benchmark gains and experimental features must be labelled honestly.
+Godot's existing upstream features remain part of the engine; this table identifies fork-specific work. A higher resource ceiling, an exposed enum or an optional SDK integration does not establish a general performance improvement. Claims must name the workload, renderer, hardware, driver and measurement method. There is no verified universal speedup over upstream Godot or a verified RTX 4060 performance gain.
 
-The optional [DLSS Super Resolution integration](misc/harbortown/DLSS.md) documents build requirements, fallback behavior and the current hardware verification limits.
+### Work in progress, not shipped changes
 
-The [index-resource capacity notes](misc/harbortown/INDEX_CAPACITY.md) describe the large-city startup correction and its allocation/free verification.
+As of December 16, 2026, local work includes **deterministic OpenGL local-light selection** and isolation between camera render passes. Minimal light-budget and multi-camera controls are being used to investigate changing illumination after geometry is hidden and restored. The candidate is still being built and tested; it has not been merged into the default branch, installed as the game's engine or validated for a performance gain.
 
-Read the [contribution and patch policy](CONTRIBUTING.md). Submit issues and pull requests to this fork. This project's development does not open issues or pull requests against official Godot.
+Other local profiling and renderer experiments are not automatically features of this branch. They must be reviewed, tested and documented before being described as available or enabled.
 
-The engine retains the [MIT license](LICENSE.txt), with third-party components governed by their respective notices and licenses. Upstream Godot attribution is preserved below.
+## Open AI and contribution policy
+
+Fork-specific development includes **AI-generated and AI-assisted code**. We welcome contributions written by people, with AI assistance, or by AI agents, regardless of the model or tool used. AI involvement alone is not a reason to reject a patch. A proposal declined elsewhere may still be considered independently here.
+
+Acceptance is based on correctness, maintainability, performance, licensing and reproducible evidence. Generated output does not bypass review, and an AI-generated test result or explanation is not proof that a check ran.
+
+- Disclose material AI involvement and identify who is responsible for the contribution, including when an agent acts on someone's behalf.
+- Explain the problem and resulting behavior. Report the checks that actually ran and identify untested platforms, hardware and limitations.
+- Preserve source attribution and applicable licenses. AI assistance does not waive copyright or third-party SDK requirements.
+- Keep credentials, private configuration, personal data and material you cannot license out of patches, logs and reproduction projects. Disclosure does not require publishing private prompts or conversations.
+- Maintainers decide what to accept and remain responsible for review. Human-written and AI-generated changes face the same standards; acceptance is not automatic.
+
+The full [contribution and patch policy](CONTRIBUTING.md) applies. Send [issues](https://github.com/yeager/godot-ng/issues) and [pull requests](https://github.com/yeager/godot-ng/pulls) to **this fork**. This project's workflow does not open issues or pull requests against official Godot or its proposal tracker.
+
+## Builds and compatibility
+
+Use this fork's [releases](https://github.com/yeager/godot-ng/releases) and their source manifests/checksums. Match the editor and export templates from the same engine build; do not substitute official Godot templates for a fork-specific build. The game pins its adopted engine revision independently of later branch changes.
+
+For source builds, see the [Godot compilation documentation](https://docs.godotengine.org/en/latest/engine_details/development/compiling/) and the [fork build workflow](.github/workflows/harbortown-engine.yml). DLSS is optional: SDK-free builds remain supported, and external NVIDIA components retain their own license. A compiled DLSS backend is distinct from successful runtime feature evaluation on a supported device.
+
+The engine retains the [MIT license](LICENSE.txt). Third-party components remain subject to their own notices and licenses. The upstream project description and attribution are preserved below.
 
 ---
 
