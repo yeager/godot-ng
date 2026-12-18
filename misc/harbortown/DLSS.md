@@ -40,3 +40,7 @@ godot-ng --rendering-method forward_plus --rendering-driver vulkan --path misc/h
 ```
 
 No issues or pull requests are opened against official Godot. Fork collaboration follows [CONTRIBUTING.md](../../CONTRIBUTING.md).
+
+## Additional full-build evidence — 2026-12-16
+
+[Full Linux SDK/Vulkan editor link and non-RTX fallback](ngx-vulkan-full-20261216/README.md) now passes after the NGX archive relocation. Both renderer probes, GPU motion decoding and saved game settings pass on AMD hardware. Actual NVIDIA feature execution, candidate platform builds and performance remain unverified.

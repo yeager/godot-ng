@@ -1,0 +1,30 @@
+extends RefCounted
+## Untimed counterfactual world-occlusion check, using the existing two-colour gate.
+const Gate=preload("res://tools/render_subject_preflight.gd")
+const MIN_VISIBLE_RATIO:=.95
+static func inspect(tree:SceneTree,camera:Camera3D,ferry:Node3D,output:String) -> Dictionary:
+	for frame in 64:
+		await tree.process_frame
+		await RenderingServer.frame_post_draw
+	var normal:Dictionary=await Gate.inspect(tree,camera,ferry,output)
+	var reference:=tree.root.get_texture().get_image()
+	var hidden:Array[GeometryInstance3D]=[]
+	for node:GeometryInstance3D in tree.root.find_children("*","GeometryInstance3D",true,false):
+		if node==ferry or ferry.is_ancestor_of(node) or node.is_ancestor_of(ferry):continue
+		if node.visible and node.is_visible_in_tree():
+			hidden.append(node)
+			node.hide()
+	var unobstructed:Dictionary=await Gate.inspect(tree,camera,ferry,output+"-unobstructed")
+	for node in hidden:node.show()
+	for frame in 64:
+		await tree.process_frame
+		await RenderingServer.frame_post_draw
+	var restored:=tree.root.get_texture().get_image()
+	assert(restored.save_png(output+"-world-restored.png")==OK)
+	var restoration_exact:=reference.get_format()==restored.get_format() and reference.get_data()==restored.get_data()
+	var ratio:=float(normal.visible_pixels)/maxf(1,unobstructed.visible_pixels)
+	return {"accepted":normal.accepted and unobstructed.accepted and ratio>=MIN_VISIBLE_RATIO and restoration_exact,
+		"normal":normal,"unobstructed":unobstructed,"world_visible_ratio":ratio,
+		"minimum_ratio":MIN_VISIBLE_RATIO,"restored_world_geometry":hidden.size(),
+		"restoration_exact":restoration_exact,"settled_before_frames":64,"settled_after_frames":64,
+		"scope":"World occlusion of the current in-viewport opaque ferry silhouette; self-occlusion and cropping are not removed"}

@@ -20,6 +20,10 @@ SConscript("navigation_3d/SCsub")
 SConscript("physics_3d/SCsub")
 SConscript("xr/SCsub")
 
+# RenderingServer and RendererRD need the NGX stubs even without a Vulkan driver.
+# Keep them in this archive so static linking does not depend on driver extraction.
+SConscript("#drivers/ngx/SCsub")
+
 lib = env.add_library("servers", env.servers_sources)
 
 env.Prepend(LIBS=[lib])

@@ -1,0 +1,175 @@
+"""Audit focus, held images, repeated controls, matching settings and paired timing."""
+import argparse
+import csv
+import json
+from pathlib import Path
+import statistics
+from PIL import Image, ImageChops, ImageStat
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('directory', type=Path)
+args = parser.parse_args()
+root = args.directory
+manifest = json.loads((root/'manifest.json').read_text())
+if manifest.get('deferred'):
+    report = {'deferred':True, 'reason':manifest['deferred'], 'completed_runs':len(manifest['runs']),
+              'scope':'Incomplete engine comparison; no paired timing conclusion'}
+    (root/'audit.json').write_text(json.dumps(report,indent=2)+'\n')
+    print('LOCAL_LIGHT_TIMING_AUDIT_DEFERRED: incomplete comparison')
+    raise SystemExit(2)
+
+report = {'scope':manifest['scope'],'errors':[],'warnings':[],'runs':[],'repeat_images':[],'engine_images':[],'comparisons':[]}
+
+def check(ok, text):
+    if not ok:
+        report['errors'].append(text)
+
+def median(rows, key):
+    return statistics.median(float(row[key]) for row in rows)
+
+def percentile(values, fraction):
+    values = sorted(values)
+    return values[round((len(values)-1)*fraction)]
+
+runs = manifest['runs']
+mode = manifest.get('mode', 'pilot' if manifest['scope'].startswith('Candidate-only fixture pilot') else 'abba')
+check(len(runs)=={'pilot':1,'candidate-pair':2,'abba':4}[mode], 'Incomplete declared sequence')
+if len(runs)==4:
+    check([run['label'] for run in runs]==['baseline','candidate-restored','candidate-restored','baseline'], 'Wrong process order')
+warmup_policy = manifest.get("warmup_policy", "fixed64")
+check(warmup_policy in ["fixed64","linux-thread-quiet-v1"], "Unknown warmup policy")
+settings = {}
+for run in runs:
+    folder = Path(run['folder'])
+    check(run['returncode']==0 and run['reason'] is None, f"Run {run['index']} did not exit cleanly")
+    metadata = json.loads((folder/'metadata.json').read_text())
+    check(metadata.get('warmup_policy','fixed64')==warmup_policy, 'Warmup policy differs between process and manifest')
+    rows = list(csv.DictReader((folder/'frames.csv').open()))
+    host = [json.loads(line) for line in (folder/'host.jsonl').read_text().splitlines()]
+    result = {'index':run['index'],'label':run['label'],'cases':{}}
+    check(len(metadata['cases'])==6 and len(metadata['preflights'])==2, 'Missing case/view records')
+    check(all(gate['accepted'] for gate in metadata['preflights']), 'A subject/camera gate failed')
+    for case in metadata['cases']:
+        name = case['case']
+        if warmup_policy=='linux-thread-quiet-v1':
+            warmup=case.get('warmup',{})
+            check(warmup.get('policy')==warmup_policy and warmup.get('accepted') is True and not warmup.get('timed_out',True), f'Unsettled warmup: {name}')
+            check(3<=warmup.get('elapsed_seconds',-1)<=45 and warmup.get('baseline_frames')==64 and warmup.get('drain_frames')==8, f'Invalid bounded warmup: {name}')
+            observations=warmup.get('observations',[])
+            check(len(observations)>=2, f'Missing warmup observations: {name}')
+            if observations:
+                final=observations[-1]
+                check(final.get('ready') is True and final.get('quiet_seconds',0)>=3, f'Missing quiet window: {name}')
+                quiet_start=final['seconds']-final['quiet_seconds']
+                tail=[row for row in observations if row['seconds']>=quiet_start-1e-8]
+                check(tail[-1]['seconds']-tail[0]['seconds']>=3, f'Quiet observations span less than three seconds: {name}')
+                check(all(row['major']==tail[0]['major'] and row['shader_workers']==tail[0]['shader_workers'] and row['thread_count']==tail[0]['thread_count'] for row in tail), f'Fault/shader activity in declared quiet window: {name}')
+                check(all(0<b['seconds']-a['seconds']<=1.0 for a,b in zip(tail,tail[1:])), f'Observation gaps in quiet window: {name}')
+                check(all(not row['reset_reasons'] for row in tail[1:]), f'Reset inside quiet window: {name}')
+        data = [row for row in rows if row['case']==name]
+        check(len(data)==metadata['samples_per_case'], f'Wrong sample count: {run["index"]}/{name}')
+        check(all(row['focused']=='1' and row['width']=='960' and row['height']=='600' for row in data), 'Unfocused/wrong-size sample')
+        check(all(float(row['frame_ms'])>0 and float(row['render_cpu_ms'])>0 and float(row['render_gpu_ms'])>0 for row in data), 'Missing/nonpositive frame or renderer timer')
+        check(len({row['draw_calls'] for row in data})==1 and len({row['primitives'] for row in data})==1, f'Held geometry counters drifted: {name}')
+        before = Image.open(folder/(name+'-before.png')).convert('RGB')
+        after = Image.open(folder/(name+'-after.png')).convert('RGB')
+        check(before.size==(960,600) and ImageChops.difference(before,after).getbbox() is None and case['same_before_after_pixels'], f'Held image changed: {name}')
+        luminance = statistics.mean(ImageStat.Stat(before).mean)/255
+        check(luminance>.015, f'Image is effectively dark: {name}')
+        controls = {key:case[key] for key in ['camera','render_scale','msaa','far','view_range','viewport_occlusion','blue','light_phase','weather','season','wet','snow','graphics'] if key in case}
+        controls['gpu'] = metadata['gpu']
+        controls['renderer'] = metadata['renderer']
+        if name in settings:
+            check(controls==settings[name], f'Camera/graphics/weather controls differ: {name}')
+        else:
+            settings[name] = controls
+        timed = [sample for sample in host if case['start_unix']<=sample.get('unix_ns',0)/1e9<=float(data[-1]['end_unix'])]
+        check(len(timed)>=2, f'Insufficient independent host samples: {name}')
+        status = [sample.get('process_status',{}) for sample in timed]
+        prior = [sample for sample in host if sample.get('unix_ns',0)/1e9<=case['start_unix'] and 'process_fault_counters' in sample]
+        following = [sample for sample in host if sample.get('unix_ns',0)/1e9>=float(data[-1]['end_unix']) and 'process_fault_counters' in sample]
+        check(bool(prior) and bool(following), f'Missing host counter bracket: run {run["index"]}/{name}')
+        bracket = [prior[-1],following[0]] if prior and following else timed
+        major = [sample['process_fault_counters']['major_faults'] for sample in bracket if 'process_fault_counters' in sample]
+        swaps = [int(item['VmSwap'].split()[0]) for item in status if 'VmSwap' in item]
+        rss = [int(item['VmRSS'].split()[0])/1024 for item in status if 'VmRSS' in item]
+        precise = [case.get(key) for key in ['faults_before','faults_after','faults_after_csv','faults_after_image']]
+        precise_delta = None
+        if all(isinstance(item,dict) and 'unix_before' in item for item in precise):
+            previous = None
+            for item in precise:
+                # A host snapshot spans multiple /proc reads. Its completed end
+                # must precede the self read before it can serve as a lower bound.
+                lower = [h for h in host if 'process_fault_counters' in h and
+                         (h['unix_ns']+h['sample_finished_monotonic_ns']-h['monotonic_ns'])/1e9 <= item['unix_before']]
+                upper = [h for h in host if 'process_fault_counters' in h and h['unix_ns']/1e9 >= item['unix']]
+                check(bool(lower) and bool(upper), f'Missing independent precise-counter bounds: {name}')
+                check(item['unix_before'] <= item['unix'], f'Reversed self read: {name}')
+                if lower and upper:
+                    lo,hi = lower[-1],upper[0]
+                    check(item['pid']==lo['pid']==hi['pid'], f'Counter PID mismatch: {name}')
+                    for key,external in [('minor','minor_faults'),('major','major_faults')]:
+                        check(lo['process_fault_counters'][external] <= item[key] <= hi['process_fault_counters'][external],
+                              f'Self counter outside independent bounds ({key}): {name}')
+                if previous:
+                    check(previous['unix']<=item['unix_before'] and previous['minor']<=item['minor'] and previous['major']<=item['major'],
+                          f'Nonmonotonic self counters: {name}')
+                previous = item
+            precise_delta = precise[1]['major']-precise[0]['major']
+            check(precise_delta==0, f'Major page faults inside timed boundary: {name}')
+        else:
+            check(bool(major) and max(major)==min(major), f'Major page fault counter changed across the measurement bracket: run {run["index"]}/{name}')
+        check(bool(swaps) and max(swaps)==0, f'Benchmark process swapped: {name}')
+        pressures = {kind:max([float(sample.get(kind,{}).get('some',{}).get('avg10',0)) for sample in timed],default=0) for kind in ['cpu','memory','io']}
+        elapsed = (timed[-1]['unix_ns']-timed[0]['unix_ns'])/1e9 if len(timed)>=2 else 0
+        active_stalls = {kind:((float(timed[-1][kind]['some']['total'])-float(timed[0][kind]['some']['total']))/1e6/elapsed*100 if elapsed else 100) for kind in ['cpu','memory','io']}
+        reads = [int(dict(line.split(': ',1) for line in sample.get('process_io','').splitlines()).get('read_bytes','0')) for sample in timed]
+        read_delta = max(reads)-min(reads) if reads else None
+        host_quiet = active_stalls['cpu']<=5 and active_stalls['memory']<=.5 and active_stalls['io']<=1 and read_delta==0
+        if pressures['cpu']>20 or pressures['memory']>1 or pressures['io']>1:
+            report['warnings'].append({'run':run['index'],'case':name,'pressure_some_avg10_max':pressures})
+        values = {key:median(data,key) for key in ['frame_ms','render_cpu_ms','render_gpu_ms']}
+        values.update({'p95_frame_ms':percentile([float(row['frame_ms']) for row in data],.95),'samples':len(data),
+                       'draw_calls':int(data[0]['draw_calls']),'primitives':int(data[0]['primitives']),
+                       'rss_peak_mib':max(rss,default=0),'major_fault_delta':max(major)-min(major) if major else None,
+                       'precise_major_fault_delta':precise_delta,'precise_fault_boundaries':precise,'process_swap_peak_kib':max(swaps,default=0),'fault_counter_bracket_unix':[sample.get('unix_ns',0)/1e9 for sample in bracket],'pressure_some_avg10_max':pressures,'pressure_active_some_percent':active_stalls,'process_read_bytes_delta':read_delta,'host_quiet_gate':host_quiet,'image_luminance':luminance})
+        result['cases'][name] = values
+    report['runs'].append(result)
+if len(runs)==4 or (mode=='candidate-pair' and len(runs)==2):
+    for first,second in ([(0,3),(1,2)] if len(runs)==4 else [(0,1)]):
+        for name in settings:
+            a = Image.open(Path(runs[first]['folder'])/(name+'-after.png')).convert('RGB')
+            b = Image.open(Path(runs[second]['folder'])/(name+'-after.png')).convert('RGB')
+            same = ImageChops.difference(a,b).getbbox() is None
+            report['repeat_images'].append({'runs':[first,second],'case':name,'pixel_identical':same})
+            check(same, f'Repeated same-engine image differs: {first}/{second}/{name}')
+if mode=='abba':
+    for first,a_run in enumerate(runs):
+        if a_run['label']!='baseline': continue
+        for second,b_run in enumerate(runs):
+            if b_run['label']!='candidate-restored': continue
+            for name in settings:
+                a=Image.open(Path(a_run['folder'])/(name+'-after.png')).convert('RGB')
+                b=Image.open(Path(b_run['folder'])/(name+'-after.png')).convert('RGB')
+                same=ImageChops.difference(a,b).getbbox() is None
+                report['engine_images'].append({'runs':[first,second],'case':name,'pixel_identical':same})
+                check(same, f'Cross-engine held image differs: {first}/{second}/{name}')
+if mode=='abba' and len(runs)==4:
+    for name in settings:
+        result = {'case':name,'metrics':{},'host_quiet_all_four_runs':all(run['cases'][name]['host_quiet_gate'] for run in report['runs'])}
+        for metric in ['frame_ms','render_cpu_ms','render_gpu_ms']:
+            values = [run['cases'][name][metric] for run in report['runs']]
+            a = statistics.mean([values[0],values[3]])
+            b = statistics.mean([values[1],values[2]])
+            result['metrics'][metric] = {'baseline_run_medians':[values[0],values[3]],'candidate_run_medians':[values[1],values[2]],
+                'baseline_mean_median':a,'candidate_mean_median':b,'candidate_change_percent':(b/a-1)*100,
+                'paired_changes_percent':[(values[1]/values[0]-1)*100,(values[2]/values[3]-1)*100]}
+        report['comparisons'].append(result)
+report['host_quiet_policy'] = 'Per timed host interval: CPU some stalls <=5%, memory <=0.5%, I/O <=1%, own read_bytes delta=0. Conservative reporting gate, not a universal latency threshold. Historical avg10 is separately retained.'
+report['measurement_controls_passed'] = not report['errors']
+report['note'] = 'When available, fresh self-read major-fault counters enclose timed frames and the render fence; each is independently bounded by completed/start host snapshots and checked for PID and monotonicity. Legacy runs use nearest host snapshots before/after each interval, conservatively including up to one sampling period at either edge. A changed bracket rejects clean timing but does not locate a fault to a particular render frame. Two process repetitions per engine; report run spread and both pair directions. CPU/GPU timers overlap and must not be added. Frozen Linux Compatibility views do not prove live-driving or other-platform performance. No installation/adoption decision.'
+(root/'audit.json').write_text(json.dumps(report,indent=2)+'\n')
+print('LIGHT_TIMING_AUDIT_OK' if not report['errors'] else 'LIGHT_TIMING_AUDIT_REJECTED')
+for error in report['errors']:
+    print(error)
+raise SystemExit(0 if not report['errors'] else 1)

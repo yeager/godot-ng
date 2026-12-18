@@ -1,0 +1,5 @@
+extends Node
+## Reuse the editor material-inspection hook without opening an editor dialog.
+var source:=""
+func _inspect_shader(shader:RID) -> void:
+	source=RenderingServer.shader_get_code(shader)

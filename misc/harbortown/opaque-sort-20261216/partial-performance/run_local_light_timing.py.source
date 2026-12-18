@@ -1,0 +1,93 @@
+"""Run immutable matched engines in process ABBA order with owned-process host sampling."""
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import time
+from profile_host_pressure import snapshot, HardwareSampler
+from host_timing_admission import wait_for_host
+from run_godot_scenario import stop_owned_processes
+
+ROOT = Path(__file__).resolve().parents[1]
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--builds', type=Path, required=True)
+parser.add_argument('--output-dir', type=Path, required=True)
+mode_group = parser.add_mutually_exclusive_group()
+mode_group.add_argument('--pilot', action='store_true')
+mode_group.add_argument('--candidate-pair', action='store_true')
+parser.add_argument('--settle-thread-faults', action='store_true', help='Bounded additional warmup; held warm-state comparison only')
+parser.add_argument("--host-admission-timeout", type=float, default=45)
+args = parser.parse_args()
+if not math.isfinite(args.host_admission_timeout) or not 3 <= args.host_admission_timeout <= 300:
+    parser.error("Host admission timeout must be finite and between 3 and 300 seconds")
+output = args.output_dir.resolve()
+output.mkdir(parents=True, exist_ok=False)
+build_manifest = json.loads((args.builds / 'manifest.json').read_text())
+builds = {row['label']: row for row in build_manifest['builds']}
+for label in ['baseline', 'candidate-restored']:
+    record = builds[label]
+    assert hashlib.sha256(Path(record['path']).read_bytes()).hexdigest() == record['sha256']
+fixture = ROOT / 'tools/local_light_frame_times.gd'
+mode = 'pilot' if args.pilot else 'candidate-pair' if args.candidate_pair else 'abba'
+manifest = {'mode':mode, 'warmup_policy':'linux-thread-quiet-v1' if args.settle_thread_faults else 'fixed64', 'scope': 'Candidate-only fixture pilot' if args.pilot else 'Candidate-only determinism pair; no performance comparison' if args.candidate_pair else 'Matched Linux Compatibility held-scene process ABBA; no installation',
+            'build_manifest': build_manifest, 'fixture_sha256': hashlib.sha256(fixture.read_bytes()).hexdigest(), 'runs': []}
+(output / 'executed-fixture.gd.source').write_bytes(fixture.read_bytes())
+source_paths = ['tools/run_local_light_timing.py','tools/host_timing_admission.py','tools/render_warmup.gd','tools/process_fault_boundaries.gd','scripts/main.gd','scripts/parked_vehicle_batch.gd','scripts/ferry_fixed_rails.gd','environment/city_infill.gd','environment/winter_facade_lights.gd','environment/sjostad_apartment.gd','environment/stockholm_apartment.gd','environment/suburban_villas.gd','environment/park_greenway.gd','environment/park_flower_garden.gd', 'environment/park_oak_grove.gd','environment/pollinator_park.gd','environment/service_courtyard.gd']
+manifest['game_sources'] = {name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest() for name in source_paths}
+sequence = ['candidate-restored'] if args.pilot else ['candidate-restored','candidate-restored'] if args.candidate_pair else ['baseline','candidate-restored','candidate-restored','baseline']
+for index, label in enumerate(sequence):
+    assert hashlib.sha256(fixture.read_bytes()).hexdigest() == manifest['fixture_sha256']
+    assert all(hashlib.sha256((ROOT / name).read_bytes()).hexdigest() == digest for name, digest in manifest['game_sources'].items())
+    folder = output / f'{index}-{label}'
+    folder.mkdir()
+    admission = wait_for_host(args.host_admission_timeout)
+    (folder / 'host-admission.json').write_text(json.dumps(admission, indent=2) + '\n')
+    if not admission['accepted']:
+        manifest['deferred'] = {'index':index, 'label':label, 'reason':'host admission rejected before engine launch'}
+        manifest['source_unchanged'] = all(hashlib.sha256((ROOT / name).read_bytes()).hexdigest() == digest for name, digest in manifest['game_sources'].items())
+        (output / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+        print('LOCAL_LIGHT_TIMING_DEFERRED: no engine launched for this run', flush=True)
+        raise SystemExit(2)
+    environment = os.environ.copy()
+    environment['XDG_DATA_HOME'] = tempfile.mkdtemp(prefix='light-timing-', dir=Path.home()/'.cache/harbortown-tests')
+    for key in ['LIGHT','OBJECT','COMPRESSION']:
+        environment[f'GODOT_NG_CACHE_{key}_UNIFORMS'] = '0'
+    environment['GODOT_NG_GEOMETRY_PROXY_MARGIN'] = '0'
+    command = [builds[label]['path'], '--audio-driver', 'Dummy', '--path', str(ROOT), '--script', 'res://tools/local_light_frame_times.gd', '--',
+               f'--output-dir={folder}', f'--samples={32 if args.pilot or args.candidate_pair else 128}']
+    if args.settle_thread_faults: command.append('--settle-thread-faults')
+    print(f'BEGIN {index} {label}', flush=True)
+    started = time.monotonic()
+    reason = None
+    hardware = HardwareSampler()
+    with (folder/'scenario.log').open('w') as log, (folder/'host.jsonl').open('w') as host:
+        child = subprocess.Popen(command, cwd=ROOT, env=environment, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            while child.poll() is None:
+                host.write(json.dumps(snapshot(child.pid, hardware))+'\n')
+                host.flush()
+                if re.search(r'^(?:SCRIPT )?ERROR:', (folder/'scenario.log').read_text(), re.M):
+                    reason = 'logged error'
+                    stop_owned_processes(child)
+                    break
+                if time.monotonic()-started > (630 if args.settle_thread_faults else 330):
+                    reason = 'timeout'
+                    stop_owned_processes(child)
+                    break
+                time.sleep(.25)
+        finally:
+            if child.poll() is None:
+                stop_owned_processes(child)
+        code = child.wait()
+        host.write(json.dumps({'event':'exit','returncode':code,'reason':reason})+'\n')
+    manifest['runs'].append({'index':index,'label':label,'returncode':code,'reason':reason,'elapsed_seconds':time.monotonic()-started,'folder':str(folder)})
+    (output/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
+    print(f'END {index} {label} code={code} reason={reason}', flush=True)
+    if code != 0 or reason:
+        raise SystemExit(1)
+print('LOCAL_LIGHT_TIMING_RUNS_FINISHED',flush=True)

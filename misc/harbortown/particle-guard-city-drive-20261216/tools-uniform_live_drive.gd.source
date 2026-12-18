@@ -1,0 +1,130 @@
+extends SceneTree
+## Startup-only real-time game smoke, not a paired FPS benchmark.
+var focus_exits := 0
+func _initialize() -> void:
+	root.focus_exited.connect(func():focus_exits+=1)
+	create_timer(240,true,false,true).timeout.connect(func(): quit(1))
+	run.call_deferred()
+
+func run() -> void:
+	var output := ""
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--output-dir="): output=arg.trim_prefix("--output-dir=")
+	assert(output.is_absolute_path() and DisplayServer.get_name()!="headless")
+	assert(OS.get_environment("GODOT_NG_COMPRESSION_RUNTIME_CONTROL")!="1")
+	assert(OS.get_environment("GODOT_NG_COMPRESSION_CAPTURE_LABEL").is_empty())
+	var expected_cache := "0" if "--baseline" in OS.get_cmdline_user_args() else "1"
+	for key in ["LIGHT","OBJECT","COMPRESSION"]:
+		assert(OS.get_environment("GODOT_NG_CACHE_"+key+"_UNIFORMS")==expected_cache)
+	assert(not FileAccess.file_exists("user://graphics.cfg"))
+	assert(DirAccess.make_dir_recursive_absolute(output)==OK)
+	var attribute := "--attribute-transition" in OS.get_cmdline_user_args()
+	var draw_clock := {"start":0,"duration":0}
+	if attribute:
+		RenderingServer.frame_pre_draw.connect(func(): draw_clock.start=Time.get_ticks_usec())
+		RenderingServer.frame_post_draw.connect(func(): draw_clock.duration=Time.get_ticks_usec()-int(draw_clock.start))
+	var game=load("res://main.tscn").instantiate()
+	root.add_child(game)
+	await game._start_game()
+	var phase_probe = preload("res://tools/update_phase_profile.gd").PhaseProbe.new() if attribute else null
+	game.update_phase_probe=phase_probe
+	var hold_graphics := "--no-adaptive-graphics" in OS.get_cmdline_user_args()
+	if hold_graphics:
+		game.graphics_quality.select("adaptive_resolution",0)
+		assert(not game.graphics_quality.adaptive_enabled())
+	game.mode="playing"
+	game.ui.hide()
+	game.radio_enabled=false
+	game._sync_radio()
+	Engine.time_scale=1
+	Engine.max_fps=0
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	root.borderless=true
+	root.mode=Window.MODE_WINDOWED
+	root.always_on_top=true
+	for frame in 3: await process_frame
+	root.size=Vector2i(960,600)
+	var rect:=DisplayServer.screen_get_usable_rect(root.current_screen)
+	root.position=(DisplayServer.mouse_get_position()-root.size/2).clamp(rect.position,rect.end-root.size)
+	root.grab_focus()
+	await create_timer(.25,true,false,true).timeout
+	var startup_before := {"focused":root.has_focus(),"paused":game.paused,"focus_exits":focus_exits}
+	var stable_focus := 0
+	for attempt in 240:
+		await process_frame
+		await RenderingServer.frame_post_draw
+		stable_focus = stable_focus + 1 if root.has_focus() else 0
+		if stable_focus >= 12:break
+	var recovered_startup_pause := false
+	if stable_focus >= 12 and game.paused:
+		game._toggle_pause()
+		game.ui.hide()
+		recovered_startup_pause = true
+	var startup := {"before":startup_before,"focused":root.has_focus(),"paused":game.paused,"stable_focus_frames":stable_focus,"focus_exits":focus_exits,"recovered_pause_before_capture":recovered_startup_pause}
+	FileAccess.open(output.path_join("startup.json"),FileAccess.WRITE).store_string(JSON.stringify(startup,"  "))
+	print("Live startup ",startup)
+	assert(stable_focus >= 12 and root.has_focus() and not game.paused,"Startup focus/pause gate failed; no driving samples accepted")
+	var capture_focus_exits := focus_exits
+	for frame in 3:
+		await process_frame
+		await RenderingServer.frame_post_draw
+		assert(root.has_focus() and not game.paused and focus_exits==capture_focus_exits)
+	var records:=[]
+	var captures:=[]
+	for phase in 4:
+		if attribute: print("LIVE_CONFIG_BEGIN | ",phase," | ",Time.get_ticks_usec()," | ",Time.get_unix_time_from_system())
+		game.time_mode=1 if phase in [1,2] else 0
+		game.lights_on=phase in [1,3]
+		game._update_daylight(0)
+		game._update_emergency_lights()
+		game.ambulance.position=Vector3(-209,game._surface_height(-209,-42),-42)
+		game.ambulance.rotation.y=-PI/2
+		game.speed=3.0
+		game.steering=0
+		game.mouse_steering=0
+		game.mouse_gas=true
+		game.mouse_brake=false
+		game._update_camera(0,true)
+		var start: Vector3=game.ambulance.position
+		var begin:=Time.get_ticks_usec()
+		if attribute: print("LIVE_PHASE_BEGIN | ",phase," | ",begin," | ",Time.get_unix_time_from_system())
+		var previous:=begin
+		var saved:=false
+		var frame_count:=0
+		while previous-begin<6000000:
+			assert(root.has_focus() and not game.paused and game.is_processing() and focus_exits==capture_focus_exits)
+			if hold_graphics:assert(not game.graphics_quality.adaptive_enabled())
+			await process_frame
+			await RenderingServer.frame_post_draw
+			assert(root.has_focus() and not game.paused and root.size==Vector2i(960,600) and focus_exits==capture_focus_exits)
+			assert(Engine.time_scale==1 and game.mode=="playing")
+			var now:=Time.get_ticks_usec()
+			var position: Vector3=game.ambulance.position
+			records.append({"phase":phase,"frame":frame_count,"elapsed_ms":(now-begin)/1000.0,"frame_ms":(now-previous)/1000.0,"position":str(position),"speed":game.speed,"camera":str(game.camera.global_transform),"light_phase":game.light_phase,"focused":true})
+			if attribute:
+				var marked_ms := 0.0
+				for value in phase_probe.durations.values(): marked_ms+=float(value)
+				records[-1]["main_marked_ms"]=marked_ms
+				records[-1]["main_phases"]=phase_probe.durations.duplicate()
+				records[-1]["draw_ms"]=float(draw_clock.duration)/1000.0
+				records[-1]["end_unix"]=Time.get_unix_time_from_system()
+				print("LIVE_FRAME | ",phase," | ",frame_count," | ",previous," | ",now," | draw_ms ",float(draw_clock.duration)/1000.0," | main_marked_ms ",marked_ms)
+			previous=now
+			frame_count+=1
+		var name:="phase-%d.png"%phase
+		assert(root.get_texture().get_image().save_png(output.path_join(name))==OK)
+		captures.append({"phase":phase,"night":game.time_mode==1,"blue_lights":game.lights_on,"image":name,"distance":game.ambulance.position.distance_to(start)})
+		saved=true
+		var distance: float=game.ambulance.position.distance_to(start)
+		var checkpoint:=FileAccess.open(output.path_join("checkpoint.json"),FileAccess.WRITE)
+		checkpoint.store_string(JSON.stringify({"captures":captures,"records":records,"last_phase":phase,"saved":saved,"frames":frame_count,"distance":distance,"speed":game.speed,"mode":game.mode,"mouse_gas":game.mouse_gas},"  "));checkpoint.close()
+		print("Live phase ",phase," frames ",frame_count," distance ",distance," saved ",saved)
+		if not saved or frame_count<=10 or distance<=1:
+			printerr("FAIL: live segment did not meet capture/frame/movement requirements")
+			game._finish_quit(false,1)
+			return
+	game.mouse_gas=false
+	var file:=FileAccess.open(output.path_join("metadata.json"),FileAccess.WRITE)
+	file.store_string(JSON.stringify({"engine":Engine.get_version_info().string,"gpu":RenderingServer.get_video_adapter_name(),"renderer":RenderingServer.get_current_rendering_method(),"driver":RenderingServer.get_current_rendering_driver_name(),"dlss_backend_compiled":RenderingServer.call("has_dlss_support"),"dlss_runtime_supported":RenderingServer.call("is_dlss_supported"),"time_scale":Engine.time_scale,"startup_cache":expected_cache,"attribution":attribute,"startup":startup,"capture_focus_exits":capture_focus_exits,"graphics_held":hold_graphics,"adaptive_graphics":game.graphics_quality.adaptive_enabled(),"captures":captures,"records":records,"note":"Four independent six-second normal-process driving segments with child/physics/animation clocks running. Uniform cache mode selected at startup. No paired FPS-gain claim."},"  "));file.close()
+	print("PASS: live normal-process day/night driving and changing blue lights; startup cache=",expected_cache)
+	game._finish_quit(false)

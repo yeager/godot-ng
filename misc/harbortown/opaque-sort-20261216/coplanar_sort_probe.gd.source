@@ -1,0 +1,37 @@
+extends SceneTree
+## Diagnostic: opaque shared-mesh coplanar overlaps, no game assets or timing.
+var output:=OS.get_cache_dir() + "/harbortown-coplanar-sort-20261216"
+var nodes:Array[MeshInstance3D]=[]
+func _initialize() -> void:run.call_deferred()
+func image_after(label:String) -> Image:
+	for frame in 8:
+		await process_frame
+		await RenderingServer.frame_post_draw
+	var image:=root.get_texture().get_image()
+	assert(image.save_png(output.path_join(label+".png"))==OK)
+	return image
+func run() -> void:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--output-dir="):output=arg.trim_prefix("--output-dir=")
+	assert(output.is_absolute_path())
+	DirAccess.make_dir_recursive_absolute(output)
+	root.mode=Window.MODE_WINDOWED;root.size=Vector2i(640,480)
+	var world:=Node3D.new();root.add_child(world)
+	var camera:=Camera3D.new();world.add_child(camera);camera.position=Vector3(0,0,5);camera.look_at(Vector3.ZERO);camera.make_current()
+	var gradient:=Gradient.new();gradient.colors=PackedColorArray([Color.RED,Color.BLUE])
+	var texture:=GradientTexture2D.new();texture.gradient=gradient;texture.width=64;texture.height=64
+	var material:=StandardMaterial3D.new();material.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED;material.albedo_texture=texture
+	var mesh:=QuadMesh.new();mesh.size=Vector2(2,2);mesh.material=material
+	for index in 24:
+		var node:=MeshInstance3D.new();node.mesh=mesh;node.position=Vector3((index%6)*.18-.45,(index/6)*.15-.225,0);world.add_child(node);nodes.append(node)
+	var reference:Image=await image_after("reference")
+	var rows:Array=[]
+	for reverse in [true,false,true,false]:
+		for node in nodes:node.hide()
+		await image_after("hidden-"+str(rows.size()))
+		for i in nodes.size():nodes[nodes.size()-1-i if reverse else i].show()
+		var restored:Image=await image_after("restored-"+str(rows.size()))
+		rows.append({"reverse_show_order":reverse,"exact":reference.get_data()==restored.get_data()})
+	FileAccess.open(output.path_join("report.json"),FileAccess.WRITE).store_string(JSON.stringify({"engine":Engine.get_version_info(),"renderer":RenderingServer.get_current_rendering_method(),"cases":rows,"scope":"Coplanar overlapping shared mesh with UV colour; no performance measurement"},"  "))
+	print("COPLANAR_SORT_CAPTURED: ",rows)
+	quit()

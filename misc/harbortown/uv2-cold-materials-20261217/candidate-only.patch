@@ -1,0 +1,15 @@
+--- before
++++ uv2-material-readiness
+@@ -4499,6 +4499,12 @@
+ 	ERR_FAIL_COND_V_MSG(p_image_size.width <= 0, TypedArray<Image>(), "Image width must be greater than 0.");
+ 	ERR_FAIL_COND_V_MSG(p_image_size.height <= 0, TypedArray<Image>(), "Image height must be greater than 0.");
+ 
++	// This synchronous bake may precede the normal frame resource update.
++	// Prepare queued material buffers/textures before constructing surface
++	// caches and consuming their bindings in the secondary material pass.
++	GLES3::MaterialStorage::get_singleton()->_update_global_shader_uniforms();
++	GLES3::MaterialStorage::get_singleton()->_update_queued_materials();
++
+ 	GLuint albedo_alpha_tex = 0;
+ 	GLuint normal_tex = 0;
+ 	GLuint orm_tex = 0;

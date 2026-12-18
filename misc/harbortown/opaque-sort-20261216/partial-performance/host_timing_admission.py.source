@@ -1,0 +1,67 @@
+"""Bounded Linux host-pressure admission; measured intervals still need their own audit."""
+import argparse
+import json
+import math
+import os
+from pathlib import Path
+import time
+from profile_host_pressure import snapshot
+
+LIMITS = {'cpu': 5.0, 'memory': .5, 'io': 1.0}
+QUIET_SECONDS = 3.0
+
+
+def interval(previous, current):
+    elapsed = (current['monotonic_ns'] - previous['monotonic_ns']) / 1e9
+    if not 0 < elapsed <= 1:
+        return {'quiet': False, 'reason': 'missing or gapped sample', 'percent': {}}
+    pressure = {}
+    try:
+        for category in LIMITS:
+            delta = int(current[category]['some']['total']) - int(previous[category]['some']['total'])
+            if delta < 0:
+                raise ValueError('counter reset')
+            pressure[category] = delta / 1e6 / elapsed * 100
+    except (KeyError, TypeError, ValueError):
+        return {'quiet': False, 'reason': 'missing or reset pressure counter', 'percent': {}}
+    return {'quiet': all(pressure[key] <= limit for key, limit in LIMITS.items()),
+            'reason': 'pressure limits', 'percent': pressure}
+
+
+def wait_for_host(timeout=45.0, sample=None, clock=time.monotonic, sleep=time.sleep):
+    if not math.isfinite(timeout) or not QUIET_SECONDS <= timeout <= 300:
+        raise ValueError('Admission timeout must be finite and between 3 and 300 seconds')
+    sample = sample or (lambda: snapshot(os.getpid()))
+    began = clock()
+    previous = sample()
+    quiet_since = None
+    observations = []
+    while clock() - began < timeout:
+        sleep(.25)
+        current = sample()
+        control = interval(previous, current)
+        if control['quiet']:
+            if quiet_since is None:
+                quiet_since = previous['monotonic_ns'] / 1e9
+        else:
+            quiet_since = None
+        quiet_seconds = 0 if quiet_since is None else current['monotonic_ns'] / 1e9 - quiet_since
+        observations.append({'elapsed': clock() - began, 'quiet_seconds': quiet_seconds,
+                             'control': control, 'snapshot': current})
+        previous = current
+        if quiet_seconds >= QUIET_SECONDS:
+            return {'accepted': True, 'limits_percent': LIMITS, 'observations': observations,
+                    'scope': 'Pre-launch host admission only; not qualification of measured intervals'}
+    return {'accepted': False, 'limits_percent': LIMITS, 'observations': observations,
+            'scope': 'No engine launched; host did not sustain the required quiet window'}
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--timeout', type=float, default=45)
+    args = parser.parse_args()
+    report = wait_for_host(args.timeout)
+    args.output.write_text(json.dumps(report, indent=2) + '\n')
+    print('HOST_TIMING_ADMITTED' if report['accepted'] else 'HOST_TIMING_DEFERRED')
+    raise SystemExit(0 if report['accepted'] else 2)

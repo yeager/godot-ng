@@ -1,0 +1,99 @@
+import unittest
+import json
+from pathlib import Path
+import runpy
+import tempfile
+from unittest.mock import patch
+from host_timing_admission import interval, wait_for_host
+
+
+def row(seconds, cpu=0, memory=0, io=0):
+    return {'monotonic_ns': int(seconds * 1e9), **{
+        key: {'some': {'total': str(value)}} for key, value in
+        [('cpu', cpu), ('memory', memory), ('io', io)]}}
+
+
+class AdmissionTests(unittest.TestCase):
+    def test_pressure_failure_modes(self):
+        for current in [row(.25, cpu=15000), row(.25, memory=1500), row(.25, io=3000),
+                        row(2), row(.25, io=-1), {'monotonic_ns': 250000000}]:
+            self.assertFalse(interval(row(0), current)['quiet'])
+        self.assertTrue(interval(row(0), row(.25, cpu=1000))['quiet'])
+
+    def run_clock(self, noisy):
+        state = {'now': 0.0, 'io': 0}
+        def sleep(seconds):
+            state['now'] += seconds
+            if noisy(state['now']): state['io'] += 50000
+        return wait_for_host(5, sample=lambda: row(state['now'], io=state['io']),
+                             clock=lambda: state['now'], sleep=sleep)
+
+    def test_three_continuous_seconds(self):
+        report = self.run_clock(lambda t: False)
+        self.assertTrue(report['accepted'])
+        self.assertGreaterEqual(report['observations'][-1]['quiet_seconds'], 3)
+
+    def test_noise_resets_quiet_window(self):
+        report = self.run_clock(lambda t: 1.5 <= t <= 2.5)
+        self.assertFalse(report['accepted'])
+        self.assertLess(report['observations'][-1]['quiet_seconds'], 3)
+
+    def test_unbounded_or_short_timeout_rejected(self):
+        for timeout in [0,2,float('inf'),float('nan'),301]:
+            with self.assertRaises(ValueError):wait_for_host(timeout)
+
+    def test_sustained_noise_never_admits(self):
+        self.assertFalse(self.run_clock(lambda t: True)['accepted'])
+
+    def test_deferred_runner_never_starts_an_engine(self):
+        runner = Path(__file__).with_name('run_ferry_fixed_rail_timing.py')
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            engine = root/'engine-sentinel'
+            engine.write_text('must never execute')
+            target = root/'capture'
+            with patch('sys.argv', [str(runner),'--engine',str(engine),'--output-dir',str(target)]), \
+                    patch('host_timing_admission.wait_for_host', return_value={'accepted':False}), \
+                    patch('subprocess.Popen', side_effect=AssertionError('Rejected host must never spawn')):
+                with self.assertRaises(SystemExit) as result: runpy.run_path(str(runner),run_name='__main__')
+            self.assertEqual(result.exception.code,2)
+            manifest=json.loads((target/'manifest.json').read_text())
+            self.assertFalse(manifest['launched'])
+            self.assertTrue(manifest['source_unchanged'])
+            self.assertIsNone(manifest['returncode'])
+            self.assertFalse((target/'frames.csv').exists())
+            audit=runner.with_name('audit_ferry_fixed_rail_timing.py')
+            with patch('sys.argv',[str(audit),str(target)]):
+                with self.assertRaises(SystemExit) as result:runpy.run_path(str(audit),run_name='__main__')
+            self.assertEqual(result.exception.code,2)
+            self.assertTrue(json.loads((target/'audit.json').read_text())['deferred'])
+
+    def test_matched_runner_defers_without_process_or_save(self):
+        import hashlib
+        runner=Path(__file__).with_name('run_local_light_timing.py')
+        with tempfile.TemporaryDirectory() as temporary:
+            base=Path(temporary); engine=base/'engine';engine.write_text('fixture only')
+            builds=base/'builds';builds.mkdir()
+            digest=hashlib.sha256(engine.read_bytes()).hexdigest()
+            (builds/'manifest.json').write_text(json.dumps({'builds':[
+                {'label':label,'path':str(engine),'sha256':digest}
+                for label in ['baseline','candidate-restored']]}))
+            target=base/'output'
+            with patch('sys.argv',[str(runner),'--builds',str(builds),'--output-dir',str(target)]), \
+                    patch('host_timing_admission.wait_for_host',return_value={'accepted':False}), \
+                    patch('subprocess.Popen',side_effect=AssertionError('Must not launch')), \
+                    patch('tempfile.mkdtemp',side_effect=AssertionError('Must not create save')):
+                with self.assertRaises(SystemExit) as result:runpy.run_path(str(runner),run_name='__main__')
+            self.assertEqual(result.exception.code,2)
+            manifest=json.loads((target/'manifest.json').read_text())
+            self.assertEqual(manifest['runs'],[])
+            self.assertEqual(manifest['deferred']['index'],0)
+            self.assertTrue(manifest['source_unchanged'])
+            audit=runner.with_name('audit_local_light_timing.py')
+            with patch('sys.argv',[str(audit),str(target)]):
+                with self.assertRaises(SystemExit) as result:runpy.run_path(str(audit),run_name='__main__')
+            self.assertEqual(result.exception.code,2)
+            self.assertTrue(json.loads((target/'audit.json').read_text())['deferred'])
+
+
+if __name__ == '__main__': unittest.main()

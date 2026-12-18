@@ -372,6 +372,20 @@ bool DynamicBVH::update(const ID &p_id, const AABB &p_box) {
 		return false;
 	}
 
+	// Motion inside the parent cannot enlarge any ancestor. Keep the leaf
+	// attached and tighten bounds until the first unchanged ancestor.
+	if (leaf->parent && leaf->parent->volume.contains(volume)) {
+		leaf->volume = volume;
+		for (Node *node = leaf->parent; node; node = node->parent) {
+			const Volume bounds = node->children[0]->volume.merge(node->children[1]->volume);
+			if (!node->volume.is_not_equal_to(bounds)) {
+				break;
+			}
+			node->volume = bounds;
+		}
+		return true;
+	}
+
 	Node *base = _remove_leaf(leaf);
 	if (base) {
 		if (lkhd >= 0) {

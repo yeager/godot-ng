@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+"""Guard regression: standard-material GPU behavior and both native delta paths."""
+import argparse
+import json
+from pathlib import Path
+import numpy as np
+from audit_particle_heightfield import audit
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ['material', 'zero_gravity', 'notifications', 'predecessor']:
+        parser.add_argument(name, type=Path)
+    args = parser.parse_args()
+    # Semi-implicit velocity update,120 fixed steps at60Hz with gravity−.1.
+    expected_empty = 2 - 2 * 2 - .1 * (1 / 60) ** 2 * (120 * 121 / 2)
+    result = {'standard_material': audit(args.material, expected_empty),
+              'zero_gravity_material': audit(args.zero_gravity), 'native_paths': []}
+    new = json.loads((args.notifications / 'report.json').read_text())['rows']
+    old = json.loads((args.predecessor / 'report.json').read_text())['rows']
+    expected = [(path, phase) for path in ('process', 'physics')
+                for phase in ('frozen', 'running', 'paused', 'resumed')]
+    assert [(r['path'], r['phase']) for r in new] == expected
+    assert [(r['path'], r['phase']) for r in old] == expected
+    for a, b in zip(new, old):
+        frozen = a['phase'] in ('frozen', 'paused')
+        velocity = 0 if frozen else 3
+        assert a['delta'] == 0 if frozen else a['delta'] > 0
+        assert a['finite'] and np.isfinite(a['center']).all()
+        assert np.allclose(a['center'], [velocity, 0, 0], atol=1e-4, rtol=0)
+        if frozen:
+            assert not b['finite'], 'Predecessor must reproduce zero-delta failure'
+        else:
+            assert b['finite'] and b['delta'] > 0
+            assert np.allclose(b['center'], [3, 0, 0], atol=1e-4, rtol=0)
+        result['native_paths'].append({'path': a['path'], 'phase': a['phase'],
+                                      'new_center': a['center'], 'old_finite': b['finite']})
+    result['scope'] = 'Native process/physics delta guard and full standard-material collision lifecycle; not FPS/platform or general particle coverage'
+    (args.material / 'independent-audit.json').write_text(json.dumps(result, indent=2))
+    print('PARTICLE_ZERO_DELTA_OK: eight native phase/path controls and eight standard-material GPU states')

@@ -1,0 +1,47 @@
+extends SceneTree
+## Positive GPU collision control with explicit simulation time, never an FPS test.
+var output:=""
+var particles:GPUParticles3D
+func _initialize() -> void:
+	Engine.time_scale=0
+	run.call_deferred()
+func draw_frames(count:int) -> void:
+	for frame in count:
+		await process_frame
+		await RenderingServer.frame_post_draw
+func run() -> void:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--output-dir="):output=arg.trim_prefix("--output-dir=")
+	assert(output.is_absolute_path() and DisplayServer.get_name()!="headless")
+	DirAccess.make_dir_recursive_absolute(output)
+	root.mode=Window.MODE_WINDOWED;root.size=Vector2i(640,480)
+	var world:=Node3D.new();root.add_child(world)
+	var camera:=Camera3D.new();world.add_child(camera);camera.position=Vector3(0,0,8);camera.look_at(Vector3.ZERO);camera.projection=Camera3D.PROJECTION_ORTHOGONAL;camera.size=6;camera.make_current()
+	var floor_material:=StandardMaterial3D.new();floor_material.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED;floor_material.albedo_color=Color.GREEN
+	var floor_mesh:=QuadMesh.new();floor_mesh.size=Vector2(4,4);floor_mesh.material=floor_material
+	var floors:Array[MeshInstance3D]=[]
+	for i in 24:
+		var node:=MeshInstance3D.new();node.mesh=floor_mesh;node.rotation.x=-PI/2;node.position.x=(i-12)*.02;world.add_child(node);floors.append(node)
+	var collider:=GPUParticlesCollisionHeightField3D.new();collider.size=Vector3(6,6,6);collider.resolution=GPUParticlesCollisionHeightField3D.RESOLUTION_256;collider.update_mode=GPUParticlesCollisionHeightField3D.UPDATE_MODE_ALWAYS;world.add_child(collider)
+	var process_material:=ParticleProcessMaterial.new();process_material.direction=Vector3.DOWN;process_material.spread=0;process_material.gravity=Vector3.ZERO;process_material.initial_velocity_min=2;process_material.initial_velocity_max=2;process_material.emission_shape_offset=Vector3(0,2,0);process_material.collision_mode=ParticleProcessMaterial.COLLISION_RIGID;process_material.collision_bounce=0;process_material.collision_friction=1
+	var sphere:=SphereMesh.new();sphere.radius=.1;sphere.height=.2;sphere.radial_segments=8;sphere.rings=4
+	var finish:=StandardMaterial3D.new();finish.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED;finish.albedo_color=Color.BLUE;sphere.material=finish
+	particles=GPUParticles3D.new();particles.emitting=false;particles.amount=4;particles.lifetime=8;particles.explosiveness=1;particles.fixed_fps=60;particles.speed_scale=0;particles.use_fixed_seed=true;particles.seed=74;particles.local_coords=false;particles.collision_base_size=.1;particles.visibility_aabb=AABB(Vector3(-3,-4,-3),Vector3(6,8,6));particles.process_material=process_material;particles.draw_pass_1=sphere;world.add_child(particles)
+	await draw_frames(32)
+	var rows:Array=[]
+	for mode in ["surface","empty","restored","reverse-show"]:
+		collider.heightfield_mask=0 if mode=="empty" else 1
+		if mode=="reverse-show":
+			for node in floors:node.hide()
+			await draw_frames(8)
+			for i in floors.size():floors[floors.size()-1-i].show()
+		await draw_frames(8)
+		particles.restart(true);particles.request_particles_process(2.0)
+		await draw_frames(8)
+		var bounds:=particles.capture_aabb();var center:=bounds.get_center()
+		assert(center.is_finite() and bounds.position.is_finite() and bounds.size.is_finite(),"Reject non-finite GPU particle bounds")
+		assert(root.get_texture().get_image().save_png(output.path_join(mode+".png"))==OK)
+		rows.append({"mode":mode,"heightfield_mask":collider.heightfield_mask,"center":[center.x,center.y,center.z],"bounds_position":[bounds.position.x,bounds.position.y,bounds.position.z],"bounds_size":[bounds.size.x,bounds.size.y,bounds.size.z]})
+	FileAccess.open(output.path_join("report.json"),FileAccess.WRITE).store_string(JSON.stringify({"engine":Engine.get_version_info(),"renderer":RenderingServer.get_current_rendering_method(),"fixed_fps":60,"requested_seconds":2.0,"world_time_scale":Engine.time_scale,"floor_instances":floors.size(),"rows":rows,"scope":"GPU particle collision behavior from rendered heightfield with shared coplanar surfaces; no direct depth-texture readback or performance evidence"},"  "))
+	print("PARTICLE_HEIGHTFIELD_CAPTURED: ",rows)
+	quit()

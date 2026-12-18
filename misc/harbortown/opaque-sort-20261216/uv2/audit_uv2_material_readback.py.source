@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Check meaningful UV2 channels, exact raw restoration and matched-engine output."""
+import argparse
+import json
+from pathlib import Path
+import numpy as np
+from PIL import Image
+
+
+def audit(folder):
+    report = json.loads((folder / 'report.json').read_text())
+    rows = report['rows']
+    assert len(rows) == 9 and [r['mode'] for r in rows] == ['base', 'override', 'restored'] * 3
+    positive = []
+    for i, row in enumerate(rows):
+        expected_size = (65, 63) if 3 <= i < 6 else (64, 64)
+        images = []
+        for c, channel in enumerate(row['channels']):
+            assert (channel['width'], channel['height']) == expected_size
+            raw = (folder / (channel['stem'] + '.raw')).read_bytes()
+            assert len(raw) == channel['bytes']
+            assert channel['format'] == (15 if c == 3 else 5)  # Actual Godot RGBAH/RGBA8.
+            pixels = np.frombuffer(raw, dtype='<f2' if c == 3 else 'u1').reshape(expected_size[1], expected_size[0], 4)
+            assert np.isfinite(pixels).all()
+            images.append(pixels)
+        color = images[0]
+        if row['mode'] == 'override':
+            marked = (color[:, :, 2] > 150) & (color[:, :, 0] < 10) & (color[:, :, 1] < 10)
+        else:
+            marked = (color[:, :, 0] > 150) & (color[:, :, 2] < 10) & (color[:, :, 1] < 10)
+        assert marked.sum() > color.shape[0] * color.shape[1] * .5, 'Black/incorrect material bake'
+        center = tuple(v // 2 for v in color.shape[:2])
+        normal, orm, emission = (image[center] for image in images[1:])
+        assert 120 <= normal[0] <= 135 and 120 <= normal[1] <= 135 and normal[2] > 240
+        rough, metal = (.8, .1) if row['mode'] == 'override' else (.25, .6)
+        assert abs(float(orm[1]) / 255 - rough) < .01 and abs(float(orm[2]) / 255 - metal) < .01
+        assert emission[1] > .01 and emission[0] == emission[2] == 0
+        positive.append({'bake': i, 'mode': row['mode'], 'positive_color_pixels': int(marked.sum())})
+    exact = 0
+    for a, b in [(0, 2), (3, 5), (6, 8), (0, 6), (1, 7), (2, 8)]:
+        for c in range(4):
+            x, y = rows[a]['channels'][c], rows[b]['channels'][c]
+            assert (folder / (x['stem'] + '.raw')).read_bytes() == (folder / (y['stem'] + '.raw')).read_bytes()
+            exact += 1
+    return {'bakes': 9, 'channels': 36, 'exact_raw_pairs': exact, 'positive': positive,
+            'scope': 'Warmed-material single-mesh UV2 readback; not cold material readiness or heightfield proof'}
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('candidate', type=Path)
+    parser.add_argument('baseline', type=Path)
+    args = parser.parse_args()
+    result = {'candidate': audit(args.candidate), 'baseline': audit(args.baseline)}
+    for raw in args.candidate.glob('bake-*.raw'):
+        assert raw.read_bytes() == (args.baseline / raw.name).read_bytes(), raw.name
+    result['cross_engine_exact_channels'] = 36
+    (args.candidate / 'independent-audit.json').write_text(json.dumps(result, indent=2))
+    print('UV2_MATERIAL_READBACK_OK: positive channels, 48 restoration pairs and 36 cross-engine exact channels')

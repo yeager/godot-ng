@@ -1,0 +1,175 @@
+extends SceneTree
+## Matched-engine, held actual-city timing. Not a live-driving or platform benchmark.
+var exits:=0
+var settle_threads:=false
+func _initialize()->void:
+	# Freeze shader TIME before world construction, not after variable startup time.
+	Engine.time_scale=0
+	root.focus_exited.connect(func():exits+=1)
+	create_timer(600 if "--settle-thread-faults" in OS.get_cmdline_user_args() else 300,true,false,true).timeout.connect(func():quit(1))
+	run.call_deferred()
+func refresh(game)->void:
+	game._update_street_light_render_distance(.11)
+	game.parked_geometry_lod.update(game.camera.global_position)
+	if game.limit_parked_vehicle_view:game._update_parked_render_distance()
+	if game.limit_parked_vehicle_shadows:game._update_parked_shadow_distance()
+	game._update_traffic_render_distance()
+	if is_instance_valid(game.solid_core_camera_guard):game.solid_core_camera_guard.refresh()
+func run()->void:
+	var output:=""
+	var samples:=128
+	settle_threads="--settle-thread-faults" in OS.get_cmdline_user_args()
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--output-dir="):output=arg.trim_prefix("--output-dir=")
+		if arg.begins_with("--samples="):samples=arg.trim_prefix("--samples=").to_int()
+	assert(output.is_absolute_path() and samples>=32 and DisplayServer.get_name()!="headless")
+	DirAccess.make_dir_recursive_absolute(output)
+	for key in ["LIGHT","OBJECT","COMPRESSION"]:assert(OS.get_environment("GODOT_NG_CACHE_"+key+"_UNIFORMS")=="0")
+	assert(not FileAccess.file_exists("user://graphics.cfg"))
+	seed(74)
+	var game=load("res://main.tscn").instantiate()
+	game.traffic_occupant_random.seed=74
+	root.add_child(game)
+	game._on_vehicle_selected(game.LADDER_TRUCK)
+	await game._start_game()
+	game.set_process(false)
+	game.set_physics_process(false)
+	game.mode="playing"
+	game.ui.hide()
+	game.radio_enabled=false
+	game._sync_radio()
+	game.graphics_quality.select("adaptive_resolution",0)
+	game.weather.season_setting=2
+	game.weather.weather_setting=1
+	game.weather.wind_time=0
+	game.weather.cloud_cover=0
+	game.weather.wet=0
+	game.weather.snow=0
+	game.weather.tick(0)
+	Engine.time_scale=0
+	Engine.max_fps=0
+	OS.low_processor_usage_mode=false
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	root.borderless=true
+	root.mode=Window.MODE_WINDOWED
+	root.always_on_top=true
+	for frame in 4:await process_frame
+	root.size=Vector2i(960,600)
+	var rect:=DisplayServer.screen_get_usable_rect(root.current_screen)
+	root.position=(DisplayServer.mouse_get_position()-root.size/2).clamp(rect.position,rect.end-root.size)
+	root.grab_focus()
+	await create_timer(.25,true,false,true).timeout
+	var stable:=0
+	for attempt in 240:
+		await process_frame
+		await RenderingServer.frame_post_draw
+		stable=stable+1 if root.has_focus() else 0
+		if stable>=12:break
+	assert(stable>=12 and root.has_focus(),"Reject timing: startup focus failed")
+	game.ui.hide()
+	var capture_exits:=exits
+	var fault_reader=preload("res://tools/process_fault_boundaries.gd").new()
+	fault_reader.read() # Warm the counter-reading path outside every timed interval.
+	var metadata:={"scope":"Held actual-city CPU/GPU/frame comparison; no live driving or RTX4060/platform claim",
+		"engine":Engine.get_version_info().string,"gpu":RenderingServer.get_video_adapter_name(),"renderer":RenderingServer.get_current_rendering_method(),
+		"startup_focused_frames":stable,"capture_focus_exits":capture_exits,"samples_per_case":samples,"warmup_frames":64,"warmup_policy":"linux-thread-quiet-v1" if settle_threads else "fixed64","cases":[],"preflights":[]}
+	var boat:Node3D=game.south_moored_vessels[0].boat
+	game.ambulance.position=Vector3(-209,game._surface_height(-209,-42),-42)
+	game.ambulance.rotation.y=-PI/2
+	game.camera.make_current()
+	game.camera.fov=52
+	game.camera.near=.04
+	var csv:=FileAccess.open(output.path_join("frames.csv"),FileAccess.WRITE)
+	csv.store_csv_line(PackedStringArray(["case","sample","end_unix","frame_ms","render_cpu_ms","render_gpu_ms","draw_calls","primitives","focused","width","height"]))
+	for pose in ["harbor","avenue"]:
+		if pose=="harbor":
+			game.camera.global_position=boat.to_global(Vector3(3,3.5,10))
+			game.camera.look_at(boat.to_global(Vector3(0,1,5.5)))
+		else:
+			game.camera.global_position=game.ambulance.to_global(Vector3(-6,4,11))
+			game.camera.look_at(game.ambulance.to_global(Vector3(0,1.8,0)))
+		refresh(game)
+		var gate:Dictionary=await preload("res://tools/render_subject_preflight.gd").inspect(self,game.camera,boat if pose=="harbor" else game.vehicle_model,output.path_join(pose+"-gate"))
+		metadata.preflights.append(gate)
+		assert(gate.accepted,"Reject timing: view/subject clearance gate failed")
+		var camera:Transform3D=game.camera.global_transform
+		for lighting in ["day","night","night-blue"]:
+			game.time_mode=0 if lighting=="day" else 1
+			game.lights_on=lighting=="night-blue"
+			game.light_phase=.32
+			game._update_daylight(0)
+			game._update_emergency_lights()
+			refresh(game)
+			var timer=preload("res://scripts/render_time_samples.gd").new()
+			timer.begin(root.get_viewport_rid())
+			for frame in 64:
+				await process_frame
+				await RenderingServer.frame_post_draw
+				assert(root.has_focus() and exits==capture_exits,"Reject timing: focus lost during warmup")
+			var label:String=pose+"-"+lighting
+			var shot:=root.get_texture().get_image()
+			assert(shot.get_size()==Vector2i(960,600))
+			assert(shot.save_png(output.path_join(label+"-before.png"))==OK)
+			# Drain readback and timer queries before the measured interval.
+			for frame in 8:
+				await process_frame
+				await RenderingServer.frame_post_draw
+				assert(root.has_focus() and exits==capture_exits)
+			var warmup:Dictionary={"policy":"fixed64","accepted":true,"baseline_frames":64,"drain_frames":8}
+			if settle_threads:
+				var quiet=preload("res://tools/render_warmup.gd").new()
+				var began:=Time.get_ticks_usec()
+				var next_sample:=0.0
+				var extra_frames:=0
+				while true:
+					await process_frame
+					await RenderingServer.frame_post_draw
+					assert(root.has_focus() and exits==capture_exits,"Reject timing: focus lost during thread settling")
+					extra_frames+=1
+					var elapsed:float=(Time.get_ticks_usec()-began)/1000000.0
+					if elapsed>=next_sample:
+						var snapshot:Dictionary=quiet.read()
+						elapsed=(Time.get_ticks_usec()-began)/1000000.0
+						var observation:Dictionary=quiet.update(snapshot,elapsed)
+						next_sample=elapsed+quiet.SAMPLE_SECONDS
+						if observation.ready or elapsed>quiet.MAX_SECONDS:
+							warmup=quiet.report(extra_frames,elapsed)
+							warmup["policy"]="linux-thread-quiet-v1"
+							warmup["baseline_frames"]=64
+							warmup["drain_frames"]=8
+							FileAccess.open(output.path_join(label+"-warmup.json"),FileAccess.WRITE).store_string(JSON.stringify(warmup,"  "))
+							assert(warmup.accepted,"Reject timing: thread settling exceeded bounded warmup")
+							break
+			var faults_before:Dictionary=fault_reader.read()
+			var start_unix:=Time.get_unix_time_from_system()
+			var rows:Array=[]
+			for sample in samples:
+				var begin:=Time.get_ticks_usec()
+				await process_frame
+				await RenderingServer.frame_post_draw
+				var duration:float=(Time.get_ticks_usec()-begin)/1000.0
+				assert(root.has_focus() and exits==capture_exits and root.size==Vector2i(960,600),"Reject timing: focus/viewport changed")
+				assert(game.camera.global_transform==camera and not game.graphics_quality.adaptive_enabled() and Engine.time_scale==0)
+				timer.sample()
+				rows.append([sample,Time.get_unix_time_from_system(),duration,RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)])
+			assert(timer.finish(samples),"Render-thread timer count mismatch")
+			var faults_after:Dictionary=fault_reader.read()
+			for index in rows.size():
+				var row:Array=rows[index]
+				csv.store_csv_line(PackedStringArray([label,str(row[0]),str(row[1]),str(row[2]),str(timer.cpu[index]),str(timer.gpu[index]),str(row[3]),str(row[4]),"1","960","600"]))
+			csv.flush()
+			var after:=root.get_texture().get_image()
+			var faults_after_csv:Dictionary=fault_reader.read()
+			assert(after.save_png(output.path_join(label+"-after.png"))==OK)
+			var faults_after_image:Dictionary=fault_reader.read()
+			var record:={"warmup":warmup,"faults_before":faults_before,"faults_after":faults_after,"faults_after_csv":faults_after_csv,"faults_after_image":faults_after_image,"case":label,"camera":str(camera),"start_unix":start_unix,"end_unix":Time.get_unix_time_from_system(),
+				"same_before_after_pixels":shot.get_data()==after.get_data(),"render_scale":root.scaling_3d_scale,"msaa":root.msaa_3d,"far":game.camera.far,
+				"view_range":game.long_view_distance,"weather":game.weather.weather_setting,"season":game.weather.season_setting,"wet":game.weather.wet,"snow":game.weather.snow,"graphics":game.graphics_quality.values.duplicate(),"viewport_occlusion":root.use_occlusion_culling,"blue":game.lights_on,"light_phase":game.light_phase}
+			metadata.cases.append(record)
+			FileAccess.open(output.path_join("metadata.json"),FileAccess.WRITE).store_string(JSON.stringify(metadata,"  "))
+			print("LIGHT_TIMING_CASE ",label," ",record)
+			assert(record.same_before_after_pixels,"Reject timing: held view did not reproduce losslessly")
+	csv.close()
+	Engine.time_scale=1
+	print("LIGHT_TIMING_OK: six held cases, ",samples," focused frames each")
+	game._finish_quit(false)

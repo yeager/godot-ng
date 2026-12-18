@@ -59,6 +59,7 @@ RenderGeometryInstance *RasterizerSceneGLES3::geometry_instance_create(RID p_bas
 	ERR_FAIL_COND_V(!((1 << type) & RSE::INSTANCE_GEOMETRY_MASK), nullptr);
 
 	GeometryInstanceGLES3 *ginstance = geometry_instance_alloc.alloc();
+	ginstance->sort_id = next_geometry_sort_id++;
 	ginstance->data = memnew(GeometryInstanceGLES3::Data);
 
 	ginstance->data->base = p_base;
@@ -81,7 +82,9 @@ uint32_t RasterizerSceneGLES3::get_max_lights_total() {
 }
 
 uint32_t RasterizerSceneGLES3::get_max_lights_per_mesh() {
-	return (uint32_t)GLES3::Config::get_singleton()->max_lights_per_object;
+	// Retain the relevance-ordered candidate list. The GPU per-object limit is
+	// applied in _fill_render_list after the frame's global upload selection.
+	return UINT32_MAX;
 }
 
 void RasterizerSceneGLES3::GeometryInstanceGLES3::clear_light_instances() {
@@ -95,35 +98,33 @@ void RasterizerSceneGLES3::GeometryInstanceGLES3::clear_light_instances() {
 
 void RasterizerSceneGLES3::GeometryInstanceGLES3::pair_light_instance(
 		const RID p_light_instance, RSE::LightType light_type, uint32_t placement_idx) {
-	if (placement_idx < GLES3::Config::get_singleton()->max_lights_per_object) {
-		switch (light_type) {
-			case RSE::LIGHT_OMNI: {
-				if (placement_idx >= paired_omni_light_count) {
-					paired_omni_lights.push_back(p_light_instance);
-					++paired_omni_light_count;
-				} else {
-					paired_omni_lights[placement_idx] = p_light_instance;
-				}
-			} break;
-			case RSE::LIGHT_SPOT: {
-				if (placement_idx >= paired_spot_light_count) {
-					paired_spot_lights.push_back(p_light_instance);
-					++paired_spot_light_count;
-				} else {
-					paired_spot_lights[placement_idx] = p_light_instance;
-				}
-			} break;
-			case RSE::LIGHT_AREA: {
-				if (placement_idx >= paired_area_light_count) {
-					paired_area_lights.push_back(p_light_instance);
-					++paired_area_light_count;
-				} else {
-					paired_area_lights[placement_idx] = p_light_instance;
-				}
-			} break;
-			default:
-				break;
-		}
+	switch (light_type) {
+		case RSE::LIGHT_OMNI: {
+			if (placement_idx >= paired_omni_light_count) {
+				paired_omni_lights.push_back(p_light_instance);
+				++paired_omni_light_count;
+			} else {
+				paired_omni_lights[placement_idx] = p_light_instance;
+			}
+		} break;
+		case RSE::LIGHT_SPOT: {
+			if (placement_idx >= paired_spot_light_count) {
+				paired_spot_lights.push_back(p_light_instance);
+				++paired_spot_light_count;
+			} else {
+				paired_spot_lights[placement_idx] = p_light_instance;
+			}
+		} break;
+		case RSE::LIGHT_AREA: {
+			if (placement_idx >= paired_area_light_count) {
+				paired_area_lights.push_back(p_light_instance);
+				++paired_area_light_count;
+			} else {
+				paired_area_lights[placement_idx] = p_light_instance;
+			}
+		} break;
+		default:
+			break;
 	}
 }
 
@@ -1309,6 +1310,7 @@ uint32_t RasterizerSceneGLES3::_indices_to_primitives(RSE::PrimitiveType p_primi
 void RasterizerSceneGLES3::_fill_render_list(RenderListType p_render_list, const RenderDataGLES3 *p_render_data, PassMode p_pass_mode, bool p_append) {
 	GLES3::MeshStorage *mesh_storage = GLES3::MeshStorage::get_singleton();
 	GLES3::LightStorage *light_storage = GLES3::LightStorage::get_singleton();
+	const uint32_t max_object_lights = (uint32_t)GLES3::Config::get_singleton()->max_lights_per_object;
 
 	if (p_render_list == RENDER_LIST_OPAQUE) {
 		scene_state.used_screen_texture = false;
@@ -1381,66 +1383,81 @@ void RasterizerSceneGLES3::_fill_render_list(RenderListType p_render_list, const
 			inst->area_light_gl_cache.clear();
 			inst->reflection_probes_local_transform_cache.clear();
 			inst->reflection_probe_rid_cache.clear();
-			uint64_t current_frame = RSG::rasterizer->get_frame_number();
+			uint64_t current_scene_pass = get_scene_pass();
 
 			if (inst->paired_omni_light_count) {
-				for (uint32_t j = 0; j < inst->paired_omni_light_count; j++) {
+				uint32_t accepted = 0;
+				for (uint32_t j = 0; j < inst->paired_omni_light_count && accepted < max_object_lights; j++) {
 					RID light_instance = inst->paired_omni_lights[j];
-					if (light_storage->light_instance_get_render_pass(light_instance) != current_frame) {
+					// Resolve once for this iteration; never retain the pointer across render passes.
+					const GLES3::LightInstance *light_data = light_storage->get_light_instance(light_instance);
+					ERR_CONTINUE(!light_data);
+					if (light_data->last_pass != current_scene_pass) {
 						continue;
 					}
-					RID light = light_storage->light_instance_get_base_light(light_instance);
-					int32_t shadow_id = light_storage->light_instance_get_shadow_id(light_instance);
+					accepted++;
+					RID light = light_data->light;
+					int32_t shadow_id = light_data->shadow_id;
 
 					if (light_storage->light_has_shadow(light) && shadow_id >= 0) {
 						GeometryInstanceGLES3::LightPass pass;
-						pass.light_id = light_storage->light_instance_get_gl_id(light_instance);
+						pass.light_id = light_data->gl_id;
 						pass.shadow_id = shadow_id;
 						pass.light_instance_rid = light_instance;
 						pass.is_omni = true;
 						inst->light_passes.push_back(pass);
 					} else {
 						// Lights without shadow can all go in base pass.
-						inst->omni_light_gl_cache.push_back((uint32_t)light_storage->light_instance_get_gl_id(light_instance));
+						inst->omni_light_gl_cache.push_back((uint32_t)light_data->gl_id);
 					}
 				}
 			}
 
 			if (inst->paired_spot_light_count) {
-				for (uint32_t j = 0; j < inst->paired_spot_light_count; j++) {
+				uint32_t accepted = 0;
+				for (uint32_t j = 0; j < inst->paired_spot_light_count && accepted < max_object_lights; j++) {
 					RID light_instance = inst->paired_spot_lights[j];
-					if (light_storage->light_instance_get_render_pass(light_instance) != current_frame) {
+					// Resolve once for this iteration; never retain the pointer across render passes.
+					const GLES3::LightInstance *light_data = light_storage->get_light_instance(light_instance);
+					ERR_CONTINUE(!light_data);
+					if (light_data->last_pass != current_scene_pass) {
 						continue;
 					}
-					RID light = light_storage->light_instance_get_base_light(light_instance);
-					int32_t shadow_id = light_storage->light_instance_get_shadow_id(light_instance);
+					accepted++;
+					RID light = light_data->light;
+					int32_t shadow_id = light_data->shadow_id;
 
 					if (light_storage->light_has_shadow(light) && shadow_id >= 0) {
 						GeometryInstanceGLES3::LightPass pass;
-						pass.light_id = light_storage->light_instance_get_gl_id(light_instance);
+						pass.light_id = light_data->gl_id;
 						pass.shadow_id = shadow_id;
 						pass.light_instance_rid = light_instance;
 						inst->light_passes.push_back(pass);
 					} else {
 						// Lights without shadow can all go in base pass.
-						inst->spot_light_gl_cache.push_back((uint32_t)light_storage->light_instance_get_gl_id(light_instance));
+						inst->spot_light_gl_cache.push_back((uint32_t)light_data->gl_id);
 					}
 				}
 			}
 
 			if (inst->paired_area_light_count) {
-				for (uint32_t j = 0; j < inst->paired_area_light_count; j++) {
+				uint32_t accepted = 0;
+				for (uint32_t j = 0; j < inst->paired_area_light_count && accepted < max_object_lights; j++) {
 					RID light_instance = inst->paired_area_lights[j];
-					if (light_storage->light_instance_get_render_pass(light_instance) != current_frame) {
+					// Resolve once for this iteration; never retain the pointer across render passes.
+					const GLES3::LightInstance *light_data = light_storage->get_light_instance(light_instance);
+					ERR_CONTINUE(!light_data);
+					if (light_data->last_pass != current_scene_pass) {
 						continue;
 					}
-					RID light = light_storage->light_instance_get_base_light(light_instance);
+					accepted++;
+					RID light = light_data->light;
 
 					if (light_storage->light_has_shadow(light)) {
 						ERR_FAIL_MSG("AreaLights don't support shadows in the Compatibility renderer.");
 					} else {
 						// Lights without shadow can all go in base pass.
-						inst->area_light_gl_cache.push_back((uint32_t)light_storage->light_instance_get_gl_id(light_instance));
+						inst->area_light_gl_cache.push_back((uint32_t)light_data->gl_id);
 					}
 				}
 			}
@@ -1764,6 +1781,28 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 	r_area_light_count = 0;
 	r_directional_shadow_count = 0;
 
+	// Keep the nearest budgeted lights from the complete visible candidate set.
+	// Culling/BVH traversal order must not decide which lights survive the limit.
+	bool omni_heap = false, spot_heap = false, area_heap = false;
+	auto retain_light = [&](InstanceSort<GLES3::LightInstance> *entries, uint32_t &count, bool &heap, GLES3::LightInstance *instance, float depth) {
+		if (config->max_renderable_lights <= 0) {
+			return;
+		}
+		InstanceSort<GLES3::LightInstance> candidate{ depth, instance };
+		if (count < (uint32_t)config->max_renderable_lights) {
+			entries[count++] = candidate;
+			return;
+		}
+		SortArray<InstanceSort<GLES3::LightInstance>> sorter;
+		if (!heap) {
+			sorter.make_heap(0, count, entries);
+			heap = true;
+		}
+		if (candidate < entries[0]) {
+			sorter.adjust_heap(0, 0, count, candidate, entries);
+		}
+	};
+
 	int num_lights = lights.size();
 
 	for (int i = 0; i < num_lights; i++) {
@@ -1873,13 +1912,10 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 					r_directional_shadow_count++;
 				}
 
+				li->last_pass = get_scene_pass();
 				r_directional_light_count++;
 			} break;
 			case RSE::LIGHT_OMNI: {
-				if (r_omni_light_count >= (uint32_t)config->max_renderable_lights) {
-					continue;
-				}
-
 				const real_t distance = p_render_data->cam_transform.origin.distance_to(li->transform.origin);
 
 				if (light_storage->light_is_distance_fade_enabled(li->light)) {
@@ -1894,15 +1930,9 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 					}
 				}
 
-				scene_state.omni_light_sort[r_omni_light_count].instance = li;
-				scene_state.omni_light_sort[r_omni_light_count].depth = distance;
-				r_omni_light_count++;
+				retain_light(scene_state.omni_light_sort, r_omni_light_count, omni_heap, li, distance);
 			} break;
 			case RSE::LIGHT_SPOT: {
-				if (r_spot_light_count >= (uint32_t)config->max_renderable_lights) {
-					continue;
-				}
-
 				const real_t distance = p_render_data->cam_transform.origin.distance_to(li->transform.origin);
 
 				if (light_storage->light_is_distance_fade_enabled(li->light)) {
@@ -1917,15 +1947,9 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 					}
 				}
 
-				scene_state.spot_light_sort[r_spot_light_count].instance = li;
-				scene_state.spot_light_sort[r_spot_light_count].depth = distance;
-				r_spot_light_count++;
+				retain_light(scene_state.spot_light_sort, r_spot_light_count, spot_heap, li, distance);
 			} break;
 			case RSE::LIGHT_AREA: {
-				if (r_area_light_count >= (uint32_t)config->max_renderable_lights) {
-					continue;
-				}
-
 				const real_t distance = p_render_data->cam_transform.origin.distance_to(li->transform.origin);
 
 				if (light_storage->light_is_distance_fade_enabled(li->light)) {
@@ -1940,13 +1964,10 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 					}
 				}
 
-				scene_state.area_light_sort[r_area_light_count].instance = li;
-				scene_state.area_light_sort[r_area_light_count].depth = distance;
-				r_area_light_count++;
+				retain_light(scene_state.area_light_sort, r_area_light_count, area_heap, li, distance);
 			} break;
 		}
 
-		li->last_pass = RSG::rasterizer->get_frame_number();
 	}
 
 	if (r_omni_light_count) {
@@ -1998,6 +2019,8 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 
 		RID base = li->light;
 
+		// Only lights uploaded for this camera pass may expose its GL index.
+		li->last_pass = get_scene_pass();
 		li->gl_id = index;
 
 		Transform3D light_transform = li->transform;
@@ -3334,11 +3357,12 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 		base_spec_constants |= SceneShaderGLES3::USE_MULTIVIEW;
 	}
 
+	constexpr auto info_type = p_pass_mode == PASS_MODE_SHADOW ? RSE::VIEWPORT_RENDER_INFO_TYPE_SHADOW : RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE;
 	bool should_request_redraw = false;
 	if constexpr (p_pass_mode != PASS_MODE_DEPTH && p_pass_mode != PASS_MODE_MOTION_VECTORS) {
 		// Don't count elements during depth pre-pass or motion vector pass to match the RD renderers.
 		if (p_render_data->render_info) {
-			p_render_data->render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE][RSE::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME] += p_to_element - p_from_element;
+			p_render_data->render_info->info[info_type][RSE::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME] += p_to_element - p_from_element;
 		}
 	}
 
@@ -4073,7 +4097,7 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 			if constexpr (p_pass_mode != PASS_MODE_DEPTH && p_pass_mode != PASS_MODE_MOTION_VECTORS) {
 				// Don't count draw calls during depth pre-pass or motion vector pass to match the RD renderers.
 				if (p_render_data->render_info) {
-					p_render_data->render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE][RSE::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
+					p_render_data->render_info->info[info_type][RSE::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
 				}
 			}
 
@@ -4475,6 +4499,12 @@ TypedArray<Image> RasterizerSceneGLES3::bake_render_uv2(RID p_base, const TypedA
 	GLES3::Config *config = GLES3::Config::get_singleton();
 	ERR_FAIL_COND_V_MSG(p_image_size.width <= 0, TypedArray<Image>(), "Image width must be greater than 0.");
 	ERR_FAIL_COND_V_MSG(p_image_size.height <= 0, TypedArray<Image>(), "Image height must be greater than 0.");
+
+	// This synchronous bake may precede the normal frame resource update.
+	// Prepare queued material buffers/textures before constructing surface
+	// caches and consuming their bindings in the secondary material pass.
+	GLES3::MaterialStorage::get_singleton()->_update_global_shader_uniforms();
+	GLES3::MaterialStorage::get_singleton()->_update_queued_materials();
 
 	GLuint albedo_alpha_tex = 0;
 	GLuint normal_tex = 0;

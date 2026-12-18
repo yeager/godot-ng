@@ -4,6 +4,14 @@ An independent Godot Engine fork focused on Harbortown Rollabout and practical r
 
 VRS palette correctness and capability exposure are documented in [misc/harbortown/VRS.md](misc/harbortown/VRS.md).
 
+Experimental [stable local-light selection](misc/harbortown/LOCAL_LIGHT_SELECTION.md) and [per-iteration light-instance lookup](misc/harbortown/LIGHT_INSTANCE_LOOKUP.md) work retain strict image controls. These candidates are not installed or accepted as FPS improvements.
+
+The experimental branch also passes a [full Linux SDK/Vulkan build and non-RTX fallback checks](misc/harbortown/ngx-vulkan-full-20261216/README.md). RTX execution, platform validation and performance acceptance remain open.
+
+The experimental [cold UV2 material-readiness fix](misc/harbortown/uv2-cold-materials-20261217/README.md) passes Linux Compatibility material readback controls. It is not installed and does not establish an FPS improvement.
+
+The dated experiment notes describe local runs. Raw captures, generated reports, binary snapshots and machine-specific manifests remain local. Historical audit scripts use HARBORTOWN_GAME for the game checkout and require the original run artifacts.
+
 ## AI code disclosure and open patch policy
 
 Fork-specific development includes **AI-generated and AI-assisted code**. We welcome patches written by people, with AI assistance, or by AI agents. Contributions are assessed on correctness, maintainability, performance, licensing and reproducible evidence. AI involvement alone is not a reason to reject a patch, and generated code does not bypass review.

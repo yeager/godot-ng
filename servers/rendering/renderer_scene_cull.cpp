@@ -2927,7 +2927,14 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 
 	// Minimize allocations when picking the most relevant lights per mesh.
 	// We need to track the score and current index of the best N lights.
-	thread_local LocalVector<Pair<float, uint32_t>> omni_score_idx, spot_score_idx, area_score_idx;
+	struct RelevantLight {
+		float first;
+		RID second;
+		bool operator<(const RelevantLight &other) const {
+			return first == other.first ? second.get_id() < other.second.get_id() : first < other.first;
+		}
+	};
+	thread_local LocalVector<RelevantLight> omni_score_idx, spot_score_idx, area_score_idx;
 	omni_score_idx.clear();
 	spot_score_idx.clear();
 	area_score_idx.clear();
@@ -3050,20 +3057,17 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 						geom->geometry_instance->clear_light_instances();
 						if ((max_lights_per_mesh > 0) && (max_lights_total > 0)) {
 							// For the top N lights, track the score and the index into the internal light storage array.
-							uint32_t total_omni_count = 0, total_spot_count = 0, total_area_count = 0;
 							bool omni_needs_heap = true, spot_needs_heap = true, area_needs_heap = true;
 							uint32_t omni_count = 0, spot_count = 0, area_count = 0;
 							omni_score_idx.clear();
 							spot_score_idx.clear();
 							area_score_idx.clear();
-							SortArray<Pair<float, uint32_t>> heapify; // SortArray has heap functions, but no local storage.
+							SortArray<RelevantLight> heapify; // SortArray has heap functions, but no local storage.
 							// Iterate over the lights (possibly > max_renderable_lights), keeping the closest to the mesh center.
 							Vector3 mesh_center = idata.instance->transformed_aabb.get_center();
 							for (const Instance *E : geom->lights) {
 								RSE::LightType light_type = RSG::light_storage->light_get_type(E->base);
-								if (((RSE::LIGHT_OMNI == light_type) && (total_omni_count++ < max_lights_total)) ||
-										((RSE::LIGHT_SPOT == light_type) && (total_spot_count++ < max_lights_total)) ||
-										((RSE::LIGHT_AREA == light_type) && (total_area_count++ < max_lights_total))) {
+								if (light_type == RSE::LIGHT_OMNI || light_type == RSE::LIGHT_SPOT || light_type == RSE::LIGHT_AREA) {
 									// Perform culling.
 									if (!(RSG::light_storage->light_get_cull_mask(E->base) & idata.layer_mask)) {
 										continue;
@@ -3095,15 +3099,15 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 										case RSE::LIGHT_OMNI: {
 											if (omni_count < max_lights_per_mesh) {
 												// We have room to just add it, and track the score and where it goes.
-												omni_score_idx.push_back(Pair(light_inst_score, omni_count));
-												geom->geometry_instance->pair_light_instance(light->instance, light_type, omni_count++);
+												omni_score_idx.push_back(RelevantLight{ light_inst_score, light->instance });
+												omni_count++;
 											} else {
 												if (omni_needs_heap) {
 													// We need to make this a heap one time.
 													heapify.make_heap(0, omni_count, &omni_score_idx[0]);
 													omni_needs_heap = false;
 												}
-												if (light_inst_score < omni_score_idx[0].first) {
+												if (RelevantLight{ light_inst_score, light->instance } < omni_score_idx[0]) {
 #if VERIFY_RELEVANT_LIGHT_HEAP
 													// The [0] element should have the max score.
 													for (uint32_t vi = 1; vi < max_lights_per_mesh; ++vi) {
@@ -3112,24 +3116,23 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 														}
 													}
 #endif
-													uint32_t replace_index = omni_score_idx[0].second;
-													geom->geometry_instance->pair_light_instance(light->instance, light_type, replace_index);
-													heapify.adjust_heap(0, 0, omni_count, Pair(light_inst_score, replace_index), &omni_score_idx[0]);
+													// Pair only the final sorted selection below.
+													heapify.adjust_heap(0, 0, omni_count, RelevantLight{ light_inst_score, light->instance }, &omni_score_idx[0]);
 												}
 											}
 										} break;
 										case RSE::LIGHT_SPOT: {
 											if (spot_count < max_lights_per_mesh) {
 												// We have room to just add it, and track the score and where it goes.
-												spot_score_idx.push_back(Pair(light_inst_score, spot_count));
-												geom->geometry_instance->pair_light_instance(light->instance, light_type, spot_count++);
+												spot_score_idx.push_back(RelevantLight{ light_inst_score, light->instance });
+												spot_count++;
 											} else {
 												if (spot_needs_heap) {
 													// We need to make this a heap one time.
 													heapify.make_heap(0, spot_count, &spot_score_idx[0]);
 													spot_needs_heap = false;
 												}
-												if (light_inst_score < spot_score_idx[0].first) {
+												if (RelevantLight{ light_inst_score, light->instance } < spot_score_idx[0]) {
 #if VERIFY_RELEVANT_LIGHT_HEAP
 													// The [0] element should have the max score.
 													for (uint32_t vi = 1; vi < max_lights_per_mesh; ++vi) {
@@ -3138,24 +3141,23 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 														}
 													}
 #endif
-													uint32_t replace_index = spot_score_idx[0].second;
-													geom->geometry_instance->pair_light_instance(light->instance, light_type, replace_index);
-													heapify.adjust_heap(0, 0, spot_count, Pair(light_inst_score, replace_index), &spot_score_idx[0]);
+													// Pair only the final sorted selection below.
+													heapify.adjust_heap(0, 0, spot_count, RelevantLight{ light_inst_score, light->instance }, &spot_score_idx[0]);
 												}
 											}
 										} break;
 										case RSE::LIGHT_AREA: {
 											if (area_count < max_lights_per_mesh) {
 												// We have room to just add it, and track the score and where it goes.
-												area_score_idx.push_back(Pair(light_inst_score, area_count));
-												geom->geometry_instance->pair_light_instance(light->instance, light_type, area_count++);
+												area_score_idx.push_back(RelevantLight{ light_inst_score, light->instance });
+												area_count++;
 											} else {
 												if (area_needs_heap) {
 													// We need to make this a heap one time.
 													heapify.make_heap(0, area_count, &area_score_idx[0]);
 													area_needs_heap = false;
 												}
-												if (light_inst_score < area_score_idx[0].first) {
+												if (RelevantLight{ light_inst_score, light->instance } < area_score_idx[0]) {
 #if VERIFY_RELEVANT_LIGHT_HEAP
 													// The [0] element should have the max score.
 													for (uint32_t vi = 1; vi < max_lights_per_mesh; ++vi) {
@@ -3164,15 +3166,33 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 														}
 													}
 #endif
-													uint32_t replace_index = area_score_idx[0].second;
-													geom->geometry_instance->pair_light_instance(light->instance, light_type, replace_index);
-													heapify.adjust_heap(0, 0, area_count, Pair(light_inst_score, replace_index), &area_score_idx[0]);
+													// Pair only the final sorted selection below.
+													heapify.adjust_heap(0, 0, area_count, RelevantLight{ light_inst_score, light->instance }, &area_score_idx[0]);
 												}
 											}
 										} break;
 										default:
 											break;
 									}
+								}
+							}
+							// Keep accumulation order stable as well as the selected set.
+							if (omni_count) {
+								heapify.sort(omni_score_idx.ptr(), omni_count);
+								for (uint32_t j = 0; j < omni_count; j++) {
+									geom->geometry_instance->pair_light_instance(omni_score_idx[j].second, RSE::LIGHT_OMNI, j);
+								}
+							}
+							if (spot_count) {
+								heapify.sort(spot_score_idx.ptr(), spot_count);
+								for (uint32_t j = 0; j < spot_count; j++) {
+									geom->geometry_instance->pair_light_instance(spot_score_idx[j].second, RSE::LIGHT_SPOT, j);
+								}
+							}
+							if (area_count) {
+								heapify.sort(area_score_idx.ptr(), area_count);
+								for (uint32_t j = 0; j < area_count; j++) {
+									geom->geometry_instance->pair_light_instance(area_score_idx[j].second, RSE::LIGHT_AREA, j);
 								}
 							}
 						}
@@ -3264,8 +3284,16 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 				}
 			}
 
-			for (uint32_t j = 0; j < cull_data.cull->shadow_count; j++) {
-				for (uint32_t k = 0; k < cull_data.cull->shadows[j].cascade_count; k++) {
+			// A failed VIS_CHECK is cached for this instance across all cascades.
+			// Leave unchecked instances (-1) eligible for off-camera shadows.
+			for (uint32_t j = 0; j < cull_data.cull->shadow_count && visibility_check != 0; j++) {
+				// Skip cascade plane tests for excluded layers and non-casters.
+				// Preserve visibility-range updates for dependent instances.
+				if (visibility_flags != InstanceData::FLAG_VISIBILITY_DEPENDENCY_NEEDS_CHECK &&
+						(!(idata.flags & InstanceData::FLAG_CAST_SHADOWS) || !(LAYER_CHECK & cull_data.cull->shadows[j].caster_mask))) {
+					continue;
+				}
+				for (uint32_t k = 0; k < cull_data.cull->shadows[j].cascade_count && visibility_check != 0; k++) {
 					if (!light_culler->cull_directional_light(cull_data.scenario->instance_aabbs[i], j, k)) { // pass the cascade index
 						continue;
 					}

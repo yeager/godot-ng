@@ -1,0 +1,31 @@
+extends SceneTree
+## Actual secondary UV2 material readback, not a frame-time benchmark.
+var output:=""
+func _initialize() -> void:run.call_deferred()
+func run() -> void:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--output-dir="):output=arg.trim_prefix("--output-dir=")
+	assert(output.is_absolute_path() and DisplayServer.get_name()!="headless")
+	DirAccess.make_dir_recursive_absolute(output)
+	var base:=StandardMaterial3D.new();base.albedo_color=Color(.9,.08,.03);base.roughness=.25;base.metallic=.6;base.emission_enabled=true;base.emission=Color(.0,.4,.0)
+	var alternate:=base.duplicate() as StandardMaterial3D;alternate.albedo_color=Color(.03,.08,.9);alternate.roughness=.8;alternate.metallic=.1
+	var mesh:=QuadMesh.new();mesh.size=Vector2(2,2);mesh.add_uv2=true;mesh.material=base
+	var rows:Array=[]
+	for size in [Vector2i(64,64),Vector2i(65,63),Vector2i(64,64)]:
+		for mode in ["base","override","restored"]:
+			var overrides:Array[RID]=[]
+			if mode=="override":overrides.append(alternate.get_rid())
+			var images:Array[Image]=RenderingServer.bake_render_uv2(mesh.get_rid(),overrides,size)
+			assert(images.size()==4)
+			var records:Array=[]
+			for channel in 4:
+				var image:Image=images[channel]
+				assert(image.get_size()==size and not image.is_empty())
+				var stem:="bake-%02d-channel-%d"%[rows.size(),channel]
+				var raw:=image.get_data();FileAccess.open(output.path_join(stem+".raw"),FileAccess.WRITE).store_buffer(raw)
+				assert(image.save_png(output.path_join(stem+".png"))==OK)
+				records.append({"stem":stem,"format":image.get_format(),"bytes":raw.size(),"width":size.x,"height":size.y})
+			rows.append({"mode":mode,"channels":records})
+	FileAccess.open(output.path_join("report.json"),FileAccess.WRITE).store_string(JSON.stringify({"engine":Engine.get_version_info(),"renderer":RenderingServer.get_current_rendering_method(),"rows":rows,"scope":"UV2 albedo/normal/ORM/emission readback across override/restoration/odd sizes; single mesh, not multi-instance sort or heightfield proof"},"  "))
+	print("UV2_MATERIAL_READBACK_CAPTURED: ",rows.size()," bakes")
+	quit()

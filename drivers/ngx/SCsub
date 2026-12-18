@@ -23,4 +23,4 @@ if env["ngx_sdk_path"]:
         raise ValueError(f"Missing NVIDIA NGX SDK library: {library}")
     env.Append(LIBS=[env.File(str(library))])
 
-backend.add_source_files(env.drivers_sources, "*.cpp")
+backend.add_source_files(env.servers_sources, "*.cpp")

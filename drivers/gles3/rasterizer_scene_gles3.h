@@ -157,13 +157,14 @@ private:
 	static RasterizerSceneGLES3 *singleton;
 	RSE::ViewportDebugDraw debug_draw = RSE::VIEWPORT_DEBUG_DRAW_DISABLED;
 	uint64_t scene_pass = 0;
+	uint64_t next_geometry_sort_id = 1;
 
 	template <typename T>
 	struct InstanceSort {
 		float depth;
 		T *instance = nullptr;
 		bool operator<(const InstanceSort &p_sort) const {
-			return depth < p_sort.depth;
+			return depth == p_sort.depth ? instance->self.get_id() < p_sort.instance->self.get_id() : depth < p_sort.depth;
 		}
 	};
 
@@ -314,6 +315,8 @@ private:
 	public:
 		//used during rendering
 		bool store_transform_cache = true;
+		// Lifetime-stable tie-break for identical opaque surface sort keys.
+		uint64_t sort_id = 0;
 
 		// Used for generating motion vectors.
 		Transform3D prev_transform;
@@ -708,7 +711,15 @@ private:
 
 		struct SortByKey {
 			_FORCE_INLINE_ bool operator()(const GeometryInstanceSurface *A, const GeometryInstanceSurface *B) const {
-				return (A->sort.sort_key2 == B->sort.sort_key2) ? (A->sort.sort_key1 < B->sort.sort_key1) : (A->sort.sort_key2 < B->sort.sort_key2);
+				if (A->sort.sort_key2 != B->sort.sort_key2) {
+					return A->sort.sort_key2 < B->sort.sort_key2;
+				}
+				if (A->sort.sort_key1 != B->sort.sort_key1) {
+					return A->sort.sort_key1 < B->sort.sort_key1;
+				}
+				// Visibility changes can reorder equal-key instances in the cull list.
+				// Keep coplanar shared-mesh surfaces stable without changing batching keys.
+				return A->owner->sort_id < B->owner->sort_id;
 			}
 		};
 

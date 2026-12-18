@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""Independently recount raw silhouette PNGs and RGB restoration; never timing proof."""
+import argparse
+import csv
+import json
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+
+def audit(folder):
+    metadata = json.loads((folder / 'metadata.json').read_text())
+    assert metadata['preflight_only'] is True and not metadata['blocks']
+    with (folder / 'frames.csv').open() as stream:
+        assert not list(csv.DictReader(stream))
+    expected = [(case, on, sample)
+                for case in ('exterior-day', 'deck-day', 'exterior-night', 'deck-night')
+                for on in (False, True) for sample in (0, 64, 128)]
+    gates = metadata['preflights']
+    assert [(g['case'], g['on'], g['sample']) for g in gates] == expected
+    rows = []
+    for gate in gates:
+        label = f"{gate['case']}-gate-{int(gate['on'])}-{gate['sample']}"
+        counts = []
+        for suffix, key in (('', 'normal'), ('-unobstructed', 'unobstructed')):
+            first = np.array(Image.open(folder / f'{label}{suffix}-mask.png'))
+            second = np.array(Image.open(folder / f'{label}{suffix}-cyan-mask.png'))
+            assert first.shape == second.shape and first.shape[:2] == (800, 1280)
+            a, b = first.astype(float) / 255, second.astype(float) / 255
+            marked = ((a[:, :, 0] > .55) & (a[:, :, 2] > .55) & (a[:, :, 1] < .15)
+                      & (b[:, :, 1] > .55) & (b[:, :, 2] > .55) & (b[:, :, 0] < .15))
+            y, x = np.where(marked)
+            count = int(marked.sum())
+            assert count == gate[key]['visible_pixels'] and count > 0
+            assert count / (800 * 1280) >= .025
+            assert (x.max() - x.min() + 1) / 1280 >= .20
+            assert (y.max() - y.min() + 1) / 800 >= .12
+            assert not gate[key]['colliders'] and gate[key]['accepted']
+            counts.append(count)
+        ratio = counts[0] / counts[1]
+        assert ratio >= .95 and abs(ratio - gate['world_visible_ratio']) < 1e-12
+        normal = np.array(Image.open(folder / f'{label}-restored.png'))
+        restored = np.array(Image.open(folder / f'{label}-world-restored.png'))
+        assert normal.shape == restored.shape and np.array_equal(normal, restored)
+        assert gate['minimum_ratio'] == .95 and gate['restoration_exact'] and gate['accepted']
+        assert gate['settled_before_frames'] == gate['settled_after_frames'] == 64
+        rows.append({'label': label, 'visible_pixels': counts[0],
+                     'unobstructed_pixels': counts[1], 'visible_ratio': ratio,
+                     'restoration_changed_pixels': 0})
+    return {'passed': True, 'views': len(rows), 'rows': rows,
+            'scope': 'Raw PNG visibility/restoration only; no timing, continuous-motion or platform acceptance'}
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('folder', type=Path)
+    args = parser.parse_args()
+    result = audit(args.folder)
+    (args.folder / 'independent-view-audit.json').write_text(json.dumps(result, indent=2))
+    print(f"FERRY_TRAJECTORY_IMAGES_OK: {result['views']} raw visibility and exact RGB restoration checks")

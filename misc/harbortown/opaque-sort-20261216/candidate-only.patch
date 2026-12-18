@@ -1,0 +1,46 @@
+--- before/rasterizer_scene_gles3.h
++++ candidate/rasterizer_scene_gles3.h
+@@ -157,6 +157,7 @@
+ 	static RasterizerSceneGLES3 *singleton;
+ 	RSE::ViewportDebugDraw debug_draw = RSE::VIEWPORT_DEBUG_DRAW_DISABLED;
+ 	uint64_t scene_pass = 0;
++	uint64_t next_geometry_sort_id = 1;
+ 
+ 	template <typename T>
+ 	struct InstanceSort {
+@@ -314,6 +315,8 @@
+ 	public:
+ 		//used during rendering
+ 		bool store_transform_cache = true;
++		// Lifetime-stable tie-break for identical opaque surface sort keys.
++		uint64_t sort_id = 0;
+ 
+ 		// Used for generating motion vectors.
+ 		Transform3D prev_transform;
+@@ -708,7 +711,15 @@
+ 
+ 		struct SortByKey {
+ 			_FORCE_INLINE_ bool operator()(const GeometryInstanceSurface *A, const GeometryInstanceSurface *B) const {
+-				return (A->sort.sort_key2 == B->sort.sort_key2) ? (A->sort.sort_key1 < B->sort.sort_key1) : (A->sort.sort_key2 < B->sort.sort_key2);
++				if (A->sort.sort_key2 != B->sort.sort_key2) {
++					return A->sort.sort_key2 < B->sort.sort_key2;
++				}
++				if (A->sort.sort_key1 != B->sort.sort_key1) {
++					return A->sort.sort_key1 < B->sort.sort_key1;
++				}
++				// Visibility changes can reorder equal-key instances in the cull list.
++				// Keep coplanar shared-mesh surfaces stable without changing batching keys.
++				return A->owner->sort_id < B->owner->sort_id;
+ 			}
+ 		};
+ 
+--- before/rasterizer_scene_gles3.cpp
++++ candidate/rasterizer_scene_gles3.cpp
+@@ -59,6 +59,7 @@
+ 	ERR_FAIL_COND_V(!((1 << type) & RSE::INSTANCE_GEOMETRY_MASK), nullptr);
+ 
+ 	GeometryInstanceGLES3 *ginstance = geometry_instance_alloc.alloc();
++	ginstance->sort_id = next_geometry_sort_id++;
+ 	ginstance->data = memnew(GeometryInstanceGLES3::Data);
+ 
+ 	ginstance->data->base = p_base;

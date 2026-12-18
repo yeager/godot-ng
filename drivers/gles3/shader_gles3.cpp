@@ -40,6 +40,11 @@
 
 #ifndef WEB_ENABLED
 #include "core/io/file_access.h"
+#include "core/io/file_access_memory.h"
+#include "core/io/stream_peer.h"
+#include "core/os/os.h"
+#include "core/os/semaphore.h"
+#include "core/os/thread.h"
 #endif
 
 static String _mkid(const String &p_id) {
@@ -557,6 +562,116 @@ static const char *shader_file_header = "GLSC";
 static const uint32_t cache_file_version = 3;
 #endif
 
+#ifndef WEB_ENABLED
+// Only serialized bytes leave the GL thread. Keep at most one pending
+// snapshot per path because each specialization rewrites the whole version.
+namespace {
+class ShaderCacheWriter {
+	Thread thread;
+	Mutex mutex;
+	Semaphore ready;
+	HashMap<String, PackedByteArray> pending;
+	int64_t queued_bytes = 0;
+	int64_t peak_bytes = 0;
+	uint64_t skipped = 0;
+	uint64_t stop_at_ms = 0;
+
+	static void write_file(const String &p_path, const PackedByteArray &p_bytes) {
+		const String temp = p_path + "." + itos(OS::get_singleton()->get_process_id()) + ".tmp";
+		Ref<FileAccess> file = FileAccess::open(temp, FileAccess::WRITE);
+		if (file.is_null()) {
+			WARN_PRINT_ONCE("Cannot open GLES3 cache temporary file.");
+			return;
+		}
+		const bool written = file->store_buffer(p_bytes);
+		file.unref();
+		if (!written || FileAccess::get_size(temp) != p_bytes.size() || DirAccess::rename_absolute(temp, p_path) != OK) {
+			DirAccess::remove_absolute(temp);
+			WARN_PRINT_ONCE("Could not replace the GLES3 shader cache file.");
+		}
+	}
+
+	static void run(void *p_self) {
+		ShaderCacheWriter &writer = *static_cast<ShaderCacheWriter *>(p_self);
+		Thread::set_name("GLES3 cache");
+		while (true) {
+			writer.ready.wait();
+			String path;
+			PackedByteArray bytes;
+			{
+				MutexLock lock(writer.mutex);
+				// Do not start another cache write after the shutdown budget.
+				// An in-flight file must finish before the worker can exit.
+				if (writer.stop_at_ms && (writer.pending.is_empty() || OS::get_singleton()->get_ticks_msec() >= writer.stop_at_ms)) {
+					return;
+				}
+				auto first = writer.pending.begin();
+				path = first->key;
+				bytes = first->value;
+			}
+			write_file(path, bytes);
+			MutexLock lock(writer.mutex);
+			// A newer snapshot may have arrived while this file was open.
+			if (writer.pending[path].ptr() == bytes.ptr()) {
+				writer.queued_bytes -= bytes.size();
+				writer.pending.erase(path);
+			} else {
+				writer.ready.post();
+			}
+		}
+	}
+
+public:
+	PackedByteArray lookup(const String &p_path) {
+		MutexLock lock(mutex);
+		const PackedByteArray *snapshot = pending.getptr(p_path);
+		return snapshot ? *snapshot : PackedByteArray();
+	}
+
+	void submit(const String &p_path, const PackedByteArray &p_bytes) {
+#ifdef THREADS_ENABLED
+		if (!thread.is_started()) {
+			thread.start(run, this);
+		}
+		MutexLock lock(mutex);
+		const PackedByteArray *old = pending.getptr(p_path);
+		const int64_t total = queued_bytes + p_bytes.size() - (old ? old->size() : 0);
+		// Cache misses are recoverable. Never block rendering for a slow disk.
+		if (total > 96 * 1024 * 1024) {
+			skipped++;
+			return;
+		}
+		queued_bytes = total;
+		peak_bytes = MAX(peak_bytes, total);
+		if (!old) {
+			ready.post();
+		}
+		pending.insert(p_path, p_bytes);
+#else
+		write_file(p_path, p_bytes);
+#endif
+	}
+
+	~ShaderCacheWriter() {
+		if (thread.is_started()) {
+			const uint64_t start_ms = OS::get_singleton()->get_ticks_msec();
+			unsigned int backlog;
+			{
+				MutexLock lock(mutex);
+				backlog = pending.size();
+				stop_at_ms = start_ms + 1000;
+			}
+			ready.post();
+			thread.wait_to_finish();
+			print_verbose(vformat("GLES3 cache writer | peak bytes %d | skipped %d | queued at exit %d | discarded %d | drain ms %d",
+					peak_bytes, skipped, backlog, pending.size(), OS::get_singleton()->get_ticks_msec() - start_ms));
+		}
+	}
+};
+ShaderCacheWriter *cache_writer = nullptr;
+} // namespace
+#endif
+
 bool ShaderGLES3::_load_from_cache(Version *p_version) {
 #ifdef WEB_ENABLED // not supported in webgl
 	return false;
@@ -569,7 +684,18 @@ bool ShaderGLES3::_load_from_cache(Version *p_version) {
 	String sha1 = _version_get_sha1(p_version);
 	String path = shader_cache_dir.path_join(name).path_join(base_sha256).path_join(sha1) + ".cache";
 
-	Ref<FileAccess> f = FileAccess::open(path, FileAccess::READ);
+	// Separate shader resources may compile the same source during one
+	// frame. Read the newest queued version, including any in-flight write.
+	const PackedByteArray snapshot = cache_writer ? cache_writer->lookup(path) : PackedByteArray();
+	Ref<FileAccess> f;
+	if (snapshot.is_empty()) {
+		f = FileAccess::open(path, FileAccess::READ);
+	} else {
+		Ref<FileAccessMemory> memory;
+		memory.instantiate();
+		memory->open_custom(snapshot.ptr(), snapshot.size());
+		f = memory;
+	}
 	if (f.is_null()) {
 		return false;
 	}
@@ -656,26 +782,25 @@ void ShaderGLES3::_save_to_cache(Version *p_version) {
 	String sha1 = _version_get_sha1(p_version);
 	String path = shader_cache_dir.path_join(name).path_join(base_sha256).path_join(sha1) + ".cache";
 
-	Error error;
-	Ref<FileAccess> f = FileAccess::open(path, FileAccess::WRITE, &error);
-	ERR_FAIL_COND(f.is_null());
-	f->store_buffer((const uint8_t *)shader_file_header, 4);
-	f->store_32(cache_file_version);
-	f->store_32(variant_count);
+	Ref<StreamPeerBuffer> f;
+	f.instantiate();
+	f->put_data((const uint8_t *)shader_file_header, 4);
+	f->put_u32(cache_file_version);
+	f->put_u32(variant_count);
 
 	for (int i = 0; i < variant_count; i++) {
 		int cache_specialization_count = p_version->variants[i].size();
-		f->store_32(cache_specialization_count);
+		f->put_u32(cache_specialization_count);
 
 		for (KeyValue<uint64_t, ShaderGLES3::Version::Specialization> &kv : p_version->variants[i]) {
 			const uint64_t specialization_key = kv.key;
-			f->store_64(specialization_key);
+			f->put_u64(specialization_key);
 
 			const Version::Specialization *specialization = &kv.value;
 			GLint program_size = 0;
 			glGetProgramiv(specialization->id, GL_PROGRAM_BINARY_LENGTH, &program_size);
 			if (program_size == 0) {
-				f->store_32(0);
+				f->put_u32(0);
 				continue;
 			}
 			PackedByteArray compiled_program;
@@ -683,13 +808,16 @@ void ShaderGLES3::_save_to_cache(Version *p_version) {
 			GLenum binary_format = 0;
 			glGetProgramBinary(specialization->id, program_size, nullptr, &binary_format, compiled_program.ptrw());
 			if (program_size != compiled_program.size()) {
-				f->store_32(0);
+				f->put_u32(0);
 				continue;
 			}
-			f->store_32(program_size);
-			f->store_32(binary_format);
-			f->store_buffer(compiled_program.ptr(), compiled_program.size());
+			f->put_u32(program_size);
+			f->put_u32(binary_format);
+			f->put_data(compiled_program.ptr(), compiled_program.size());
 		}
+	}
+	if (cache_writer) {
+		cache_writer->submit(path, f->get_data_array());
 	}
 #endif // WEB_ENABLED
 }
@@ -825,6 +953,15 @@ void ShaderGLES3::initialize(const String &p_general_defines, int p_base_texture
 }
 
 void ShaderGLES3::set_shader_cache_dir(const String &p_dir) {
+#ifndef WEB_ENABLED
+	if (cache_writer) {
+		memdelete(cache_writer);
+		cache_writer = nullptr;
+	}
+	if (!p_dir.is_empty()) {
+		cache_writer = memnew(ShaderCacheWriter);
+	}
+#endif
 	shader_cache_dir = p_dir;
 }
 

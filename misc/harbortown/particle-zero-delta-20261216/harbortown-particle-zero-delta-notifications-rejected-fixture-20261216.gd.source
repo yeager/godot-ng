@@ -1,0 +1,41 @@
+extends SceneTree
+## Native process/physics notifications with scheduling isolated; no performance test.
+var output:=""
+func _initialize() -> void:
+	Engine.time_scale=0
+	run.call_deferred()
+func draw_frames(count:int) -> void:
+	for frame in count:
+		await process_frame
+		await RenderingServer.frame_post_draw
+func run() -> void:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--output-dir="):output=arg.trim_prefix("--output-dir=")
+	assert(output.is_absolute_path() and DisplayServer.get_name()!="headless")
+	DirAccess.make_dir_recursive_absolute(output)
+	var world:=Node3D.new();root.add_child(world)
+	var camera:=Camera3D.new();world.add_child(camera);camera.position=Vector3(0,0,8);camera.make_current()
+	var shader:=Shader.new();shader.code="shader_type particles; render_mode disable_force, disable_velocity; void start(){TRANSFORM=mat4(1.0);TRANSFORM[3].xyz=EMITTER_VELOCITY;COLOR=vec4(0.0,0.0,1.0,1.0);} void process(){}"
+	var material:=ShaderMaterial.new();material.shader=shader
+	var mesh:=SphereMesh.new();mesh.radius=.1;mesh.height=.2
+	var particles:=GPUParticles3D.new();particles.emitting=false;particles.amount=1;particles.lifetime=8;particles.explosiveness=1;particles.fixed_fps=60;particles.speed_scale=0;particles.use_fixed_seed=true;particles.seed=74;particles.local_coords=true;particles.process_material=material;particles.draw_pass_1=mesh;world.add_child(particles)
+	particles.set_process_internal(false);particles.set_physics_process_internal(false)
+	await draw_frames(16)
+	var rows:Array=[]
+	for path in ["process","physics"]:
+		for phase in ["frozen","running","paused","resumed"]:
+			var frozen:bool=phase in ["frozen","paused"]
+			Engine.time_scale=0 if frozen else 1
+			if path=="physics":await physics_frame
+			else:await process_frame
+			var delta:float=particles.get_physics_process_delta_time() if path=="physics" else particles.get_process_delta_time()
+			assert(delta==0 if frozen else delta>0)
+			particles.position.x+=5 if frozen else 3*delta
+			particles.notification(Node.NOTIFICATION_INTERNAL_PHYSICS_PROCESS if path=="physics" else Node.NOTIFICATION_INTERNAL_PROCESS)
+			particles.restart(true);particles.request_particles_process(1.0/60)
+			await draw_frames(4)
+			var bounds:=particles.capture_aabb();var center:=bounds.get_center();var finite:=center.is_finite() and bounds.position.is_finite() and bounds.size.is_finite()
+			rows.append({"path":path,"phase":phase,"delta":delta,"expected_velocity":0 if frozen else 3,"finite":finite,"center":[center.x,center.y,center.z] if finite else [],"bounds":str(bounds)})
+	FileAccess.open(output.path_join("report.json"),FileAccess.WRITE).store_string(JSON.stringify({"rows":rows,"scope":"Actual native process/physics velocity notifications with internal scheduling disabled; GPU shader exposes EMITTER_VELOCITY as position; complements full standard-material lifecycle test"},"  "))
+	print("PARTICLE_EMITTER_DELTA_CAPTURED: ",rows)
+	quit()

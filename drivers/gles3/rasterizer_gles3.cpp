@@ -201,6 +201,7 @@ void RasterizerGLES3::initialize() {
 }
 
 void RasterizerGLES3::finalize() {
+	ShaderGLES3::set_shader_cache_dir(String());
 	// Has to be a separate call due to TextureStorage & MaterialStorage needing to interact for TexBlit Shaders
 	texture_storage->_tex_blit_shader_free();
 	memdelete(scene);

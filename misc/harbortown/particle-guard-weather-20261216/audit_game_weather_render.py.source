@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+"""Independent image counts and serialized GPU bounds from real weather scenarios."""
+import argparse
+import json
+from pathlib import Path
+import re
+import numpy as np
+from PIL import Image
+
+
+def audit(shelter, prefix, renderer):
+    log = Path(str(prefix) + '.log').read_text()
+    assert ('Vulkan ' in log and '- Forward+' in log) if renderer == 'forward_plus' else 'OpenGL API' in log
+    assert 'PASS: actual game rain/snow hold on pause' in log
+    assert not re.search(r'^(?:SCRIPT )?ERROR:', log, re.M)
+    results = {'renderer': renderer, 'shelter': [], 'tram': []}
+    for stage in ['unprotected', 'sheltered', 'unrelated_effect']:
+        image = np.array(Image.open(shelter / f'{renderer}-{stage}.png').convert('RGB'))
+        assert image.shape == (512, 512, 3)
+        marked = image[:, :, 0].astype(float) / 255 > .4
+        central = int(marked[195:318, 195:318].sum())
+        exterior = int(marked.sum()) - central
+        assert exterior > 1000
+        assert central == 0 if stage == 'sheltered' else central >= 100
+        results['shelter'].append({'stage': stage, 'central': central, 'exterior': exterior})
+    for stage, suffix in [('unprotected', '-unprotected'), ('sheltered', ''), ('resumed', '-resumed')]:
+        image = np.array(Image.open(str(prefix) + suffix + '.png').convert('RGB'))
+        h, w = image.shape[:2]
+        marked = ((image[:, :, 0].astype(float) / 255 > .85)
+                  & (image[:, :, 2].astype(float) / 255 > .85)
+                  & (image[:, :, 1].astype(float) / 255 < .2))
+        counts = []
+        for x, y, width, height in [(.47, .60, .07, .21), (.19, .36, .16, .35)]:
+            left, top = int(x * w), int(y * h)
+            counts.append(int(marked[top:top + int(height * h), left:left + int(width * w)].sum()))
+        assert counts[1] > 0
+        assert counts[0] > 0 if stage == 'unprotected' else counts[0] == 0
+        results['tram'].append({'stage': stage, 'size': [w, h], 'interior': counts[0], 'exterior': counts[1]})
+    pause = json.loads(Path(str(prefix) + '-pause.json').read_text())
+    bounds = {}
+    for phase in ['paused_a', 'paused_b', 'explicit_zero_delta', 'resumed']:
+        numbers = re.findall(r'[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?', pause[phase])
+        assert len(numbers) == 12
+        values = np.array([float(v) for v in numbers]).reshape(2, 6)
+        assert np.isfinite(values).all()
+        assert (values[:, 3] > 10).all() and (values[:, 5] > 10).all() and (values[:, 4] > .5).all()
+        bounds[phase] = values
+    assert np.array_equal(bounds['paused_a'], bounds['paused_b'])
+    assert not np.array_equal(bounds['explicit_zero_delta'], bounds['paused_b'])
+    assert not np.array_equal(bounds['resumed'], bounds['explicit_zero_delta'])
+    assert pause['world_time_scale'] == 1
+    results['pause_bounds'] = {key: value.tolist() for key, value in bounds.items()}
+    results['scope'] = 'Actual rendered shelter regions and finite/populated rain/snow bounds; no FPS or universal interior coverage'
+    results['precision'] = 'Serialized bounds are rounded; full-precision equality is also asserted in executed GDScript'
+    return results
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('shelter', type=Path)
+    parser.add_argument('tram_prefix', type=Path)
+    parser.add_argument('--renderer', required=True, choices=['gl_compatibility', 'forward_plus'])
+    args = parser.parse_args()
+    result = audit(args.shelter, args.tram_prefix, args.renderer)
+    Path(str(args.tram_prefix) + '-visual-audit.json').write_text(json.dumps(result, indent=2))
+    print('GAME_WEATHER_RENDER_OK:', args.renderer, 'six image states and actual pause/zero-delta/resume bounds')

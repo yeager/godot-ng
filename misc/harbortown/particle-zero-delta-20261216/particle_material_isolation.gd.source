@@ -1,0 +1,64 @@
+extends SceneTree
+## Positive GPU collision control with explicit simulation time, never an FPS test.
+var output:=""
+var particles:GPUParticles3D
+func _initialize() -> void:
+	Engine.time_scale=0
+	run.call_deferred()
+func draw_frames(count:int) -> void:
+	for frame in count:
+		await process_frame
+		await RenderingServer.frame_post_draw
+func run() -> void:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--output-dir="):output=arg.trim_prefix("--output-dir=")
+	assert(output.is_absolute_path() and DisplayServer.get_name()!="headless")
+	DirAccess.make_dir_recursive_absolute(output)
+	root.mode=Window.MODE_WINDOWED;root.size=Vector2i(640,480)
+	var world:=Node3D.new();root.add_child(world)
+	var camera:=Camera3D.new();world.add_child(camera);camera.position=Vector3(0,0,8);camera.look_at(Vector3.ZERO);camera.projection=Camera3D.PROJECTION_ORTHOGONAL;camera.size=6;camera.make_current()
+	var floor_material:=StandardMaterial3D.new();floor_material.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED;floor_material.albedo_color=Color.GREEN
+	var floor_mesh:=QuadMesh.new();floor_mesh.size=Vector2(4,4);floor_mesh.material=floor_material
+	var floors:Array[MeshInstance3D]=[]
+	for i in 24:
+		var node:=MeshInstance3D.new();node.mesh=floor_mesh;node.rotation.x=-PI/2;node.position.x=(i-12)*.02;world.add_child(node);floors.append(node)
+	var collider:=GPUParticlesCollisionHeightField3D.new();collider.size=Vector3(6,6,6);collider.resolution=GPUParticlesCollisionHeightField3D.RESOLUTION_256;collider.update_mode=GPUParticlesCollisionHeightField3D.UPDATE_MODE_ALWAYS;world.add_child(collider)
+	var process_material:=ParticleProcessMaterial.new();process_material.direction=Vector3.DOWN;process_material.spread=0;process_material.gravity=Vector3(0,-.1,0);process_material.initial_velocity_min=2;process_material.initial_velocity_max=2;process_material.emission_shape_offset=Vector3(0,2,0);process_material.collision_mode=ParticleProcessMaterial.COLLISION_RIGID;process_material.collision_bounce=0;process_material.collision_friction=1
+	var sphere:=SphereMesh.new();sphere.radius=.1;sphere.height=.2;sphere.radial_segments=8;sphere.rings=4
+	var finish:=StandardMaterial3D.new();finish.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED;finish.albedo_color=Color.BLUE;sphere.material=finish
+	particles=GPUParticles3D.new();particles.emitting=false;particles.amount=4;particles.lifetime=8;particles.explosiveness=1;particles.fixed_fps=60;particles.speed_scale=0;particles.use_fixed_seed=true;particles.seed=74;particles.local_coords=false;particles.collision_base_size=.1;particles.visibility_aabb=AABB(Vector3(-3,-4,-3),Vector3(6,8,6));particles.process_material=process_material;particles.draw_pass_1=sphere;world.add_child(particles)
+	await draw_frames(32)
+	var capture=preload("res://tools/native_particle_shader_capture.gd").new();world.add_child(capture);capture.add_to_group("_native_shader_source_visualizer")
+	process_material.inspect_native_shader_code()
+	await draw_frames(4)
+	assert(capture.source.begins_with("//") or capture.source.contains("shader_type particles"))
+	FileAccess.open(output.path_join("generated.gdshader"),FileAccess.WRITE).store_string(capture.source)
+	var rows:Array=[]
+	for variant in ["standard","clone","no-radial","no-tangent","no-damping"]:
+		var code:String=capture.source
+		if variant=="no-radial":
+			assert(code.contains("controlled_displacement += process_radial_displacement"))
+			code=code.replace("controlled_displacement += process_radial_displacement(dynamic_params, lifetime_percent, alt_seed, TRANSFORM, EMISSION_TRANSFORM, DELTA);", "// Isolated radial displacement")
+		if variant=="no-tangent":
+			assert(code.contains("vec3 crossDiff = cross(normalize(diff), normalize(gravity));"))
+			code=code.replace("vec3 crossDiff = cross(normalize(diff), normalize(gravity));", "vec3 crossDiff = vec3(0.0);")
+		if variant=="no-damping":code=code.replace("if (physics_params.damping > 0.0)","if (false)")
+		if variant=="standard":particles.process_material=process_material
+		else:
+			var shader:=Shader.new();shader.code=code
+			var clone:=ShaderMaterial.new();clone.shader=shader
+			for parameter in shader.get_shader_uniform_list():
+				var value=RenderingServer.material_get_param(process_material.get_rid(),parameter.name)
+				if value!=null and not value is RID:clone.set_shader_parameter(parameter.name,value)
+			particles.process_material=clone
+			assert(ResourceSaver.save(clone,output.path_join(variant+".tres"))==OK)
+		await draw_frames(16)
+		particles.restart(true);particles.request_particles_process(2.0)
+		await draw_frames(8)
+		var bounds:=particles.capture_aabb();var center:=bounds.get_center()
+		var finite:=center.is_finite() and bounds.position.is_finite() and bounds.size.is_finite()
+		assert(root.get_texture().get_image().save_png(output.path_join(variant+".png"))==OK)
+		rows.append({"variant":variant,"finite":finite,"center":[center.x,center.y,center.z] if finite else [],"bounds":str(bounds)})
+	FileAccess.open(output.path_join("report.json"),FileAccess.WRITE).store_string(JSON.stringify({"rows":rows,"scope":"Generated particle shader isolation; variant success is not production acceptance"},"  "))
+	print("PARTICLE_MATERIAL_ISOLATION_CAPTURED: ",rows)
+	quit()
