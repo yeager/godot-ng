@@ -11,6 +11,10 @@ platform = os.environ["ENGINE_PLATFORM"]
 target = os.environ["ENGINE_TARGET"]
 assert platform in {"linuxbsd", "windows", "macos"}
 assert target in {"editor", "template_release", "template_debug"}
+# The Windows SDK import library and NGX integration currently require MSVC.
+# Reject unsupported cross-builds before fetching/staging dependencies.
+if platform == "windows" and os.name != "nt":
+    raise SystemExit("The complete Harbortown Windows engine requires an MSVC Windows build host for NGX DLSS. MinGW cross-builds are currently unsupported. Use the existing Windows engine workflow; do not silently omit DLSS.")
 out = Path("harbortown-build")
 out.mkdir(exist_ok=True)
 mode = target.removeprefix("template_")

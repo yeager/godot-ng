@@ -48,6 +48,41 @@
 
 int RenderingServerDefault::changes = 0;
 
+/* TEXTURES */
+
+// A queued Ref keeps the Image alive, but the caller may reuse its storage
+// before the render thread uploads it (e.g. when adding glyphs to an atlas).
+// Share the pixel vector until the next write, and freeze its metadata too.
+static Ref<Image> _snapshot_texture_upload(const Ref<Image> &p_image) {
+	if (p_image.is_null()) {
+		return Ref<Image>();
+	}
+	Ref<Image> snapshot;
+	snapshot.instantiate();
+	snapshot->copy_internals_from(p_image);
+	return snapshot;
+}
+
+RID RenderingServerDefault::texture_2d_create(const Ref<Image> &p_image) {
+	RID texture = RSG::texture_storage->texture_allocate();
+	if (is_on_render_thread() || RSG::rasterizer->can_create_resources_async()) {
+		RSG::texture_storage->texture_2d_initialize(texture, p_image);
+	} else {
+		command_queue.push(RSG::texture_storage, &RendererTextureStorage::texture_2d_initialize, texture, _snapshot_texture_upload(p_image));
+	}
+	return texture;
+}
+
+void RenderingServerDefault::texture_2d_update(RID p_texture, const Ref<Image> &p_image, int p_layer) {
+	redraw_request();
+	if (!is_on_render_thread()) {
+		command_queue.push(RSG::texture_storage, &RendererTextureStorage::texture_2d_update, p_texture, _snapshot_texture_upload(p_image), p_layer);
+	} else {
+		command_queue.flush_if_pending();
+		RSG::texture_storage->texture_2d_update(p_texture, p_image, p_layer);
+	}
+}
+
 /* FREE */
 
 void RenderingServerDefault::_free(RID p_rid) {

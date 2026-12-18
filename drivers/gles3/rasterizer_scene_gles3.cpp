@@ -33,6 +33,8 @@
 #ifdef GLES3_ENABLED
 
 #include "core/config/project_settings.h"
+#include "core/io/file_access.h"
+#include "core/os/os.h"
 #include "core/templates/sort_array.h"
 #include "drivers/gles3/effects/copy_effects.h"
 #include "drivers/gles3/effects/cubemap_filter.h"
@@ -302,6 +304,7 @@ void RasterizerSceneGLES3::_geometry_instance_add_surface_with_material(Geometry
 	}
 
 	GeometryInstanceSurface *sdcache = geometry_instance_surface_alloc.alloc();
+	sdcache->alpha_sort_id = next_alpha_sort_id++;
 
 	sdcache->flags = flags;
 
@@ -1336,6 +1339,22 @@ void RasterizerSceneGLES3::_fill_render_list(RenderListType p_render_list, const
 		}
 	}
 
+	// Debug control only: startup opt-in plus an explicit runtime MultiMesh RID whitelist.
+	// Group bounds, lighting, mirror and non-uniform normal flags remain untouched.
+	static const bool world_matrix_control_enabled = OS::get_singleton()->get_environment("GODOT_NG_WORLD_MATRIX_CONTROL") == "1";
+	const String world_matrix_control_rids = world_matrix_control_enabled ? OS::get_singleton()->get_environment("GODOT_NG_WORLD_MATRIX_CONTROL_RIDS") : String();
+	static HashSet<uint64_t> world_matrix_control_reported;
+	HashMap<uint64_t, uint32_t> world_control_lods;
+	if (world_matrix_control_enabled) {
+		const String control_lods = OS::get_singleton()->get_environment("GODOT_NG_WORLD_MATRIX_CONTROL_LODS");
+		for (const String &entry : control_lods.split(",", false)) {
+			const PackedStringArray pair = entry.split(":", false);
+			if (pair.size() == 2 && pair[0].is_valid_int() && pair[1].is_valid_int() && pair[1].to_int() >= 0) {
+				world_control_lods.insert(pair[0].to_int(), pair[1].to_int());
+			}
+		}
+	}
+
 	//fill list
 
 	for (int i = 0; i < (int)p_render_data->instances->size(); i++) {
@@ -1359,6 +1378,15 @@ void RasterizerSceneGLES3::_fill_render_list(RenderListType p_render_list, const
 
 		if (inst->non_uniform_scale) {
 			flags |= INSTANCE_DATA_FLAGS_NON_UNIFORM_SCALE;
+		}
+
+		if (world_matrix_control_enabled && inst->data->base_type == RSE::INSTANCE_MULTIMESH &&
+				world_matrix_control_rids.contains("," + uitos(inst->data->base.get_id()) + ",")) {
+			flags |= INSTANCE_DATA_FLAG_WORLD_MATRIX_CONTROL;
+			if (!world_matrix_control_reported.has(inst->data->base.get_id())) {
+				world_matrix_control_reported.insert(inst->data->base.get_id());
+				print_line("NG_WORLD_MATRIX_CONTROL rid=" + uitos(inst->data->base.get_id()) + " non_uniform=" + itos(inst->non_uniform_scale ? 1 : 0));
+			}
 		}
 
 		// Sets the index values for lookup in the shader
@@ -1487,10 +1515,19 @@ void RasterizerSceneGLES3::_fill_render_list(RenderListType p_render_list, const
 			if (p_render_data->screen_mesh_lod_threshold > 0.0 && mesh_storage->mesh_surface_has_lod(surf->surface)) {
 				uint32_t indices = 0;
 				surf->lod_index = mesh_storage->mesh_surface_get_lod(surf->surface, inst->lod_model_scale * inst->lod_bias, lod_distance * p_render_data->lod_distance_multiplier, p_render_data->screen_mesh_lod_threshold, indices);
+				if ((flags & INSTANCE_DATA_FLAG_WORLD_MATRIX_CONTROL) && world_control_lods.has(inst->data->base.get_id())) {
+					const uint32_t control_lod = world_control_lods[inst->data->base.get_id()];
+					if (mesh_storage->mesh_surface_get_control_lod(surf->surface, control_lod, indices)) {
+						surf->lod_index = control_lod;
+					} else {
+						ERR_PRINT("Invalid explicit world-matrix diagnostic LOD.");
+					}
+				}
 				surf->index_count = indices;
 
 				if (p_render_data->render_info) {
 					indices = _indices_to_primitives(surf->primitive, indices);
+					indices *= inst->instance_count > 0 ? inst->instance_count : 1;
 					if (p_render_list == RENDER_LIST_OPAQUE) { //opaque
 						p_render_data->render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE][RSE::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += indices;
 					} else if (p_render_list == RENDER_LIST_SECONDARY) { //shadow
@@ -3258,6 +3295,49 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 	GLES3::MaterialStorage *material_storage = GLES3::MaterialStorage::get_singleton();
 	GLES3::Config *config = GLES3::Config::get_singleton();
 
+	// One-shot, opt-in inventory of the actual opaque list. No batching or
+	// geometry changes; conservatively flag object-specific state blockers.
+	if constexpr (p_pass_mode == PASS_MODE_COLOR) {
+		static const String inventory_path = OS::get_singleton()->get_environment("GODOT_NG_OPAQUE_PROFILE_PATH");
+		static bool captured = false;
+		if (!inventory_path.is_empty() && !captured && OS::get_singleton()->get_environment("GODOT_NG_OPAQUE_PROFILE_READY") == "1") {
+			captured = true;
+			if (inventory_path.is_absolute_path() && !FileAccess::exists(inventory_path)) {
+				Ref<FileAccess> file = FileAccess::open(inventory_path, FileAccess::WRITE);
+				if (file.is_valid()) {
+					file->store_line("geometry,material,shader,surface,lod,primitive,surface_flags,instance_flags,base_flags,mirror,layers,depth_layer,blockers,omni_lights,spot_lights,area_lights,projectors,softshadows,base_rid,origin_x,origin_y,origin_z,lod_model_scale,lod_bias");
+					auto light_signature = [](const LocalVector<uint32_t> &p_lights) {
+						String signature;
+						for (uint32_t light : p_lights) {
+							signature += itos(light) + "|";
+						}
+						return signature;
+					};
+					for (uint32_t index = p_from_element; index < p_to_element; index++) {
+						const GeometryInstanceSurface *surface = p_params->elements[index];
+						const GeometryInstanceGLES3 *instance = surface->owner;
+						uint32_t blockers = 0;
+						blockers |= instance->data->base_type != RSE::INSTANCE_MESH ? 1 : 0;
+						blockers |= instance->data->skeleton.is_valid() || instance->mesh_instance.is_valid() ? 2 : 0;
+						blockers |= instance->shader_uniforms_offset >= 0 ? 4 : 0;
+						blockers |= instance->omni_light_gl_cache.size() || instance->spot_light_gl_cache.size() || instance->area_light_gl_cache.size() ? 8 : 0;
+						blockers |= instance->light_passes.size() ? 16 : 0;
+						blockers |= instance->reflection_probe_rid_cache.size() ? 32 : 0;
+						blockers |= instance->uses_lightmap || instance->lightmap_sh != nullptr ? 64 : 0;
+						blockers |= instance->decals_count ? 128 : 0;
+						blockers |= instance->force_alpha != 1.0f || instance->parent_fade_alpha != 1.0f ? 256 : 0;
+						blockers |= instance->instance_count != -1 ? 512 : 0;
+						blockers |= surface->flags & (GeometryInstanceSurface::FLAG_USES_SCREEN_TEXTURE | GeometryInstanceSurface::FLAG_USES_DEPTH_TEXTURE | GeometryInstanceSurface::FLAG_USES_NORMAL_TEXTURE) ? 1024 : 0;
+						blockers |= surface->flags & GeometryInstanceSurface::FLAG_PASS_ALPHA ? 2048 : 0;
+						const uint32_t material_id = uint32_t(surface->sort.material_id_low) | (uint32_t(surface->sort.material_id_hi) << 16);
+						file->store_line(vformat("%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d", uint32_t(surface->sort.geometry_id), material_id, uint32_t(surface->sort.shader_id), surface->surface_index, surface->lod_index, uint32_t(surface->primitive), surface->flags, instance->flags_cache, instance->base_flags, uint32_t(instance->mirror), instance->layer_mask, uint32_t(surface->sort.depth_layer), blockers) + "," + light_signature(instance->omni_light_gl_cache) + "," + light_signature(instance->spot_light_gl_cache) + "," + light_signature(instance->area_light_gl_cache) + "," + itos(uint32_t(instance->using_projectors)) + "," + itos(uint32_t(instance->using_softshadows)) + "," + uitos(instance->data->base.get_id()) + "," + String::num_real(instance->transform.origin.x) + "," + String::num_real(instance->transform.origin.y) + "," + String::num_real(instance->transform.origin.z) + "," + String::num_real(instance->lod_model_scale) + "," + String::num_real(instance->lod_bias));
+					}
+				}
+			}
+		}
+	}
+
+
 	GLuint prev_vertex_array_gl = 0;
 	GLuint prev_index_array_gl = 0;
 
@@ -3267,6 +3347,51 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 	SceneShaderGLES3::ShaderVariant prev_variant = SceneShaderGLES3::ShaderVariant::MODE_COLOR;
 	SceneShaderGLES3::ShaderVariant shader_variant = SceneShaderGLES3::MODE_COLOR; // Assigned to silence wrong -Wmaybe-initialized
 	uint64_t prev_spec_constants = 0;
+
+	// Per-list cache only: shader changes always invalidate the compression uniforms.
+	// Keep opt-in until paired image and timing acceptance is complete.
+	static const bool startup_compression_cache = OS::get_singleton()->get_environment("GODOT_NG_CACHE_COMPRESSION_UNIFORMS") == "1";
+	static const bool runtime_compression_control = OS::get_singleton()->get_environment("GODOT_NG_COMPRESSION_RUNTIME_CONTROL") == "1";
+	const bool cache_compression_uniforms = runtime_compression_control ? OS::get_singleton()->get_environment("GODOT_NG_CACHE_COMPRESSION_UNIFORMS") == "1" : startup_compression_cache;
+	const String compression_label = runtime_compression_control ? OS::get_singleton()->get_environment("GODOT_NG_COMPRESSION_CAPTURE_LABEL") : String();
+	const bool compression_diagnostic = !compression_label.is_empty();
+	uint32_t compression_wrappers = 0;
+	uint32_t compression_skipped_wrappers = 0;
+	uint32_t compression_active_uploads = 0;
+	uint32_t compression_skipped_active_uploads = 0;
+	GLES3::SceneShaderData *compression_shader = nullptr;
+	SceneShaderGLES3::ShaderVariant compression_variant = SceneShaderGLES3::MODE_COLOR;
+	uint64_t compression_spec_constants = 0;
+	GLES3::Mesh::Surface *compression_surface = nullptr;
+	bool compression_was_enabled = false;
+
+	static const bool startup_object_cache = OS::get_singleton()->get_environment("GODOT_NG_CACHE_OBJECT_UNIFORMS") == "1";
+	const bool cache_object_uniforms = runtime_compression_control ? OS::get_singleton()->get_environment("GODOT_NG_CACHE_OBJECT_UNIFORMS") == "1" : startup_object_cache;
+	GLES3::SceneShaderData *object_shader = nullptr;
+	SceneShaderGLES3::ShaderVariant object_variant = SceneShaderGLES3::MODE_COLOR;
+	uint64_t object_spec_constants = 0;
+	uint32_t object_model_flags = 0;
+	uint32_t object_instance_offset = 0;
+	uint32_t object_layer_mask = 0;
+	uint32_t object_wrappers = 0;
+	uint32_t object_active_uploads = 0;
+	uint32_t object_skipped_wrappers = 0;
+	uint32_t object_skipped_active_uploads = 0;
+
+	// Godot NG: exact light payload reuse within one render-list invocation.
+	// Keep independent and default-off; no light selection or ordering changes.
+	static const bool startup_light_cache = OS::get_singleton()->get_environment("GODOT_NG_CACHE_LIGHT_UNIFORMS") == "1";
+	const bool cache_light_uniforms = runtime_compression_control ? OS::get_singleton()->get_environment("GODOT_NG_CACHE_LIGHT_UNIFORMS") == "1" : startup_light_cache;
+	GLES3::SceneShaderData *light_shader = nullptr;
+	SceneShaderGLES3::ShaderVariant light_variant = SceneShaderGLES3::MODE_COLOR;
+	uint64_t light_spec_constants = 0;
+	uint32_t light_counts[3] = {};
+	LocalVector<uint32_t> light_indices[3];
+	bool light_indices_valid[3] = {};
+	uint32_t light_wrappers = 0;
+	uint32_t light_active_uploads = 0;
+	uint32_t light_skipped_wrappers = 0;
+	uint32_t light_skipped_active_uploads = 0;
 
 	// Specializations constants used by all instances in the scene.
 	uint64_t base_spec_constants = p_params->spec_constant_base_flags;
@@ -3338,7 +3463,8 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 	if constexpr (p_pass_mode != PASS_MODE_DEPTH && p_pass_mode != PASS_MODE_MOTION_VECTORS) {
 		// Don't count elements during depth pre-pass or motion vector pass to match the RD renderers.
 		if (p_render_data->render_info) {
-			p_render_data->render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE][RSE::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME] += p_to_element - p_from_element;
+			constexpr auto info_type = p_pass_mode == PASS_MODE_SHADOW ? RSE::VIEWPORT_RENDER_INFO_TYPE_SHADOW : RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE;
+			p_render_data->render_info->info[info_type][RSE::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME] += p_to_element - p_from_element;
 		}
 	}
 
@@ -3871,20 +3997,66 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 				// Pass light count and array of light indices for base pass.
 				if ((prev_inst != inst || prev_shader != shader || prev_variant != instance_variant || prev_spec_constants != spec_constants) && pass == 0) {
 					// Rebind the light indices.
-					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::OMNI_LIGHT_COUNT, inst->omni_light_gl_cache.size(), shader->version, instance_variant, spec_constants);
-					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::SPOT_LIGHT_COUNT, inst->spot_light_gl_cache.size(), shader->version, instance_variant, spec_constants);
-					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::AREA_LIGHT_COUNT, inst->area_light_gl_cache.size(), shader->version, instance_variant, spec_constants);
+					if (cache_light_uniforms || compression_diagnostic) {
+						const bool same_light_program = cache_light_uniforms && light_shader == shader && light_variant == instance_variant && light_spec_constants == spec_constants && prev_shader == shader && prev_variant == instance_variant && prev_spec_constants == spec_constants;
+						auto count_light_upload = [&](SceneShaderGLES3::Uniforms p_uniform, bool p_skip) {
+							if (compression_diagnostic) {
+								const bool active = material_storage->shaders.scene_shader.version_get_uniform(p_uniform, shader->version, instance_variant, spec_constants) >= 0;
+								if (p_skip) {
+									light_skipped_wrappers++;
+									light_skipped_active_uploads += active;
+								} else {
+									light_wrappers++;
+									light_active_uploads += active;
+								}
+							}
+						};
+						auto set_light_payload = [&](uint32_t p_slot, SceneShaderGLES3::Uniforms p_count_uniform, SceneShaderGLES3::Uniforms p_indices_uniform, const LocalVector<uint32_t> &p_indices) {
+							const uint32_t count = p_indices.size();
+							const bool skip_count = same_light_program && light_counts[p_slot] == count;
+							count_light_upload(p_count_uniform, skip_count);
+							if (!skip_count) {
+								material_storage->shaders.scene_shader.version_set_uniform(p_count_uniform, count, shader->version, instance_variant, spec_constants);
+							}
+							light_counts[p_slot] = count;
+							if (!same_light_program) {
+								light_indices_valid[p_slot] = false;
+							}
+							if (count == 0) {
+								return; // Preserve the actual array contents, just as the ordinary path does.
+							}
+							const bool skip_indices = same_light_program && light_indices_valid[p_slot] && light_indices[p_slot].size() == count && memcmp(light_indices[p_slot].ptr(), p_indices.ptr(), count * sizeof(uint32_t)) == 0;
+							count_light_upload(p_indices_uniform, skip_indices);
+							if (!skip_indices) {
+								glUniform1uiv(material_storage->shaders.scene_shader.version_get_uniform(p_indices_uniform, shader->version, instance_variant, spec_constants), count, p_indices.ptr());
+								if (cache_light_uniforms) {
+									light_indices[p_slot] = p_indices;
+									light_indices_valid[p_slot] = true;
+								}
+							}
+						};
+						set_light_payload(0, SceneShaderGLES3::OMNI_LIGHT_COUNT, SceneShaderGLES3::OMNI_LIGHT_INDICES, inst->omni_light_gl_cache);
+						set_light_payload(1, SceneShaderGLES3::SPOT_LIGHT_COUNT, SceneShaderGLES3::SPOT_LIGHT_INDICES, inst->spot_light_gl_cache);
+						set_light_payload(2, SceneShaderGLES3::AREA_LIGHT_COUNT, SceneShaderGLES3::AREA_LIGHT_INDICES, inst->area_light_gl_cache);
+						light_shader = shader;
+						light_variant = instance_variant;
+						light_spec_constants = spec_constants;
+					} else {
+						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::OMNI_LIGHT_COUNT, inst->omni_light_gl_cache.size(), shader->version, instance_variant, spec_constants);
+						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::SPOT_LIGHT_COUNT, inst->spot_light_gl_cache.size(), shader->version, instance_variant, spec_constants);
+						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::AREA_LIGHT_COUNT, inst->area_light_gl_cache.size(), shader->version, instance_variant, spec_constants);
 
-					if (inst->omni_light_gl_cache.size()) {
-						glUniform1uiv(material_storage->shaders.scene_shader.version_get_uniform(SceneShaderGLES3::OMNI_LIGHT_INDICES, shader->version, instance_variant, spec_constants), inst->omni_light_gl_cache.size(), inst->omni_light_gl_cache.ptr());
-					}
+						if (inst->omni_light_gl_cache.size()) {
+							glUniform1uiv(material_storage->shaders.scene_shader.version_get_uniform(SceneShaderGLES3::OMNI_LIGHT_INDICES, shader->version, instance_variant, spec_constants), inst->omni_light_gl_cache.size(), inst->omni_light_gl_cache.ptr());
+						}
 
-					if (inst->spot_light_gl_cache.size()) {
-						glUniform1uiv(material_storage->shaders.scene_shader.version_get_uniform(SceneShaderGLES3::SPOT_LIGHT_INDICES, shader->version, instance_variant, spec_constants), inst->spot_light_gl_cache.size(), inst->spot_light_gl_cache.ptr());
-					}
+						if (inst->spot_light_gl_cache.size()) {
+							glUniform1uiv(material_storage->shaders.scene_shader.version_get_uniform(SceneShaderGLES3::SPOT_LIGHT_INDICES, shader->version, instance_variant, spec_constants), inst->spot_light_gl_cache.size(), inst->spot_light_gl_cache.ptr());
+						}
 
-					if (inst->area_light_gl_cache.size()) {
-						glUniform1uiv(material_storage->shaders.scene_shader.version_get_uniform(SceneShaderGLES3::AREA_LIGHT_INDICES, shader->version, instance_variant, spec_constants), inst->area_light_gl_cache.size(), inst->area_light_gl_cache.ptr());
+						if (inst->area_light_gl_cache.size()) {
+							glUniform1uiv(material_storage->shaders.scene_shader.version_get_uniform(SceneShaderGLES3::AREA_LIGHT_INDICES, shader->version, instance_variant, spec_constants), inst->area_light_gl_cache.size(), inst->area_light_gl_cache.ptr());
+						}
 					}
 
 					if (inst->uses_lightmap) {
@@ -4037,25 +4209,69 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 			material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::WORLD_TRANSFORM, world_transform, shader->version, instance_variant, spec_constants);
 			{
 				GLES3::Mesh::Surface *s = reinterpret_cast<GLES3::Mesh::Surface *>(surf->surface);
-				if (s->format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) {
-					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::COMPRESSED_AABB_POSITION, s->aabb.position, shader->version, instance_variant, spec_constants);
-					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::COMPRESSED_AABB_SIZE, s->aabb.size, shader->version, instance_variant, spec_constants);
-					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::UV_SCALE, s->uv_scale, shader->version, instance_variant, spec_constants);
-				} else {
-					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::COMPRESSED_AABB_POSITION, Vector3(0.0, 0.0, 0.0), shader->version, instance_variant, spec_constants);
-					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::COMPRESSED_AABB_SIZE, Vector3(1.0, 1.0, 1.0), shader->version, instance_variant, spec_constants);
-					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::UV_SCALE, Vector4(0.0, 0.0, 0.0, 0.0), shader->version, instance_variant, spec_constants);
+				const bool compressed = s->format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES;
+				const bool same_compression = (cache_compression_uniforms || compression_diagnostic) && compression_shader == shader && compression_variant == instance_variant && compression_spec_constants == spec_constants && compression_was_enabled == compressed && (!compressed || compression_surface == s);
+				if (compression_diagnostic) {
+					uint32_t active = 0;
+					for (SceneShaderGLES3::Uniforms uniform : { SceneShaderGLES3::COMPRESSED_AABB_POSITION, SceneShaderGLES3::COMPRESSED_AABB_SIZE, SceneShaderGLES3::UV_SCALE }) {
+						active += material_storage->shaders.scene_shader.version_get_uniform(uniform, shader->version, instance_variant, spec_constants) >= 0;
+					}
+					if (cache_compression_uniforms && same_compression) {
+						compression_skipped_wrappers += 3;
+						compression_skipped_active_uploads += active;
+					} else {
+						compression_wrappers += 3;
+						compression_active_uploads += active;
+					}
 				}
+				if (!cache_compression_uniforms || !same_compression) {
+					if (compressed) {
+						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::COMPRESSED_AABB_POSITION, s->aabb.position, shader->version, instance_variant, spec_constants);
+						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::COMPRESSED_AABB_SIZE, s->aabb.size, shader->version, instance_variant, spec_constants);
+						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::UV_SCALE, s->uv_scale, shader->version, instance_variant, spec_constants);
+					} else {
+						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::COMPRESSED_AABB_POSITION, Vector3(0.0, 0.0, 0.0), shader->version, instance_variant, spec_constants);
+						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::COMPRESSED_AABB_SIZE, Vector3(1.0, 1.0, 1.0), shader->version, instance_variant, spec_constants);
+						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::UV_SCALE, Vector4(0.0, 0.0, 0.0, 0.0), shader->version, instance_variant, spec_constants);
+					}
+				}
+				compression_shader = shader;
+				compression_variant = instance_variant;
+				compression_spec_constants = spec_constants;
+				compression_surface = s;
+				compression_was_enabled = compressed;
 			}
 
-			material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::MODEL_FLAGS, inst->flags_cache, shader->version, instance_variant, spec_constants);
-			material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::INSTANCE_OFFSET, uint32_t(inst->shader_uniforms_offset), shader->version, instance_variant, spec_constants);
+			const bool same_object_program = cache_object_uniforms && object_shader == shader && object_variant == instance_variant && object_spec_constants == spec_constants;
+			auto set_object_uniform = [&](SceneShaderGLES3::Uniforms p_uniform, uint32_t p_value, uint32_t &r_previous) {
+				const bool skip = same_object_program && r_previous == p_value;
+				if (compression_diagnostic) {
+					const bool active = material_storage->shaders.scene_shader.version_get_uniform(p_uniform, shader->version, instance_variant, spec_constants) >= 0;
+					if (skip) {
+						object_skipped_wrappers++;
+						object_skipped_active_uploads += active;
+					} else {
+						object_wrappers++;
+						object_active_uploads += active;
+					}
+				}
+				if (!skip) {
+					material_storage->shaders.scene_shader.version_set_uniform(p_uniform, p_value, shader->version, instance_variant, spec_constants);
+				}
+				r_previous = p_value;
+			};
+			set_object_uniform(SceneShaderGLES3::MODEL_FLAGS, inst->flags_cache, object_model_flags);
+			set_object_uniform(SceneShaderGLES3::INSTANCE_OFFSET, uint32_t(inst->shader_uniforms_offset), object_instance_offset);
 
 			if (p_pass_mode == PASS_MODE_MATERIAL) {
 				material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::UV_OFFSET, p_params->uv_offset, shader->version, instance_variant, spec_constants);
 			} else if (p_pass_mode == PASS_MODE_COLOR || p_pass_mode == PASS_MODE_COLOR_TRANSPARENT) {
-				material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::LAYER_MASK, inst->layer_mask, shader->version, instance_variant, spec_constants);
+				set_object_uniform(SceneShaderGLES3::LAYER_MASK, inst->layer_mask, object_layer_mask);
 			}
+
+			object_shader = shader;
+			object_variant = instance_variant;
+			object_spec_constants = spec_constants;
 
 			// Can be index count or vertex count
 			uint32_t count = 0;
@@ -4073,7 +4289,8 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 			if constexpr (p_pass_mode != PASS_MODE_DEPTH && p_pass_mode != PASS_MODE_MOTION_VECTORS) {
 				// Don't count draw calls during depth pre-pass or motion vector pass to match the RD renderers.
 				if (p_render_data->render_info) {
-					p_render_data->render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE][RSE::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
+					constexpr auto info_type = p_pass_mode == PASS_MODE_SHADOW ? RSE::VIEWPORT_RENDER_INFO_TYPE_SHADOW : RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE;
+					p_render_data->render_info->info[info_type][RSE::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
 				}
 			}
 
@@ -4167,6 +4384,12 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 				scene_state.enable_gl_blend(false);
 			}
 		}
+	}
+
+	if (compression_diagnostic) {
+		print_line(vformat("COMPRESSION_UNIFORMS label=%s pass=%d enabled=%d wrappers=%d active_uploads=%d skipped_wrappers=%d skipped_active_uploads=%d", compression_label, uint32_t(p_pass_mode), uint32_t(cache_compression_uniforms), compression_wrappers, compression_active_uploads, compression_skipped_wrappers, compression_skipped_active_uploads));
+		print_line(vformat("OBJECT_UNIFORMS label=%s pass=%d enabled=%d wrappers=%d active_uploads=%d skipped_wrappers=%d skipped_active_uploads=%d", compression_label, uint32_t(p_pass_mode), uint32_t(cache_object_uniforms), object_wrappers, object_active_uploads, object_skipped_wrappers, object_skipped_active_uploads));
+		print_line(vformat("LIGHT_UNIFORMS label=%s pass=%d enabled=%d wrappers=%d active_uploads=%d skipped_wrappers=%d skipped_active_uploads=%d", compression_label, uint32_t(p_pass_mode), uint32_t(cache_light_uniforms), light_wrappers, light_active_uploads, light_skipped_wrappers, light_skipped_active_uploads));
 	}
 
 	// Make the actual redraw request
@@ -4761,6 +4984,10 @@ RasterizerSceneGLES3::RasterizerSceneGLES3() {
 		}
 		if (!config->specular_occlusion) {
 			global_defines += "\n#define SPECULAR_OCCLUSION_DISABLED\n";
+		}
+		if (OS::get_singleton()->get_environment("GODOT_NG_SKIP_ZERO_LOCAL_LIGHT") == "1") {
+			global_defines += "\n#define NG_SKIP_ZERO_LOCAL_LIGHT\n";
+			print_line("Godot NG: built-in zero-attenuation local-light experiment enabled.");
 		}
 		material_storage->shaders.scene_shader.initialize(global_defines);
 		scene_globals.shader_default_version = material_storage->shaders.scene_shader.version_create();

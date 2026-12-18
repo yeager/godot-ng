@@ -38,7 +38,20 @@
 #include "servers/rendering/renderer_viewport.h"
 #include "servers/rendering/rendering_server.h"
 
+#include <atomic>
+
 using namespace GLES3;
+
+namespace {
+std::atomic<uint64_t> traced_static_vao_creations{ 0 };
+std::atomic<uint64_t> traced_deformed_vao_creations{ 0 };
+std::atomic<uint64_t> traced_equivalent_static_vao_creations{ 0 };
+bool trace_vao_creations() {
+	static const bool enabled = OS::get_singleton()->get_environment("GODOT_NG_TRACE_VAO_COUNTS") == "1";
+	return enabled;
+}
+} // namespace
+
 
 MeshStorage *MeshStorage::singleton = nullptr;
 
@@ -56,6 +69,9 @@ MeshStorage::MeshStorage() {
 }
 
 MeshStorage::~MeshStorage() {
+	if (trace_vao_creations()) {
+		print_line(vformat("GL VAO creations | static %d | deformed %d | equivalent_static %d", traced_static_vao_creations.load(), traced_deformed_vao_creations.load(), traced_equivalent_static_vao_creations.load()));
+	}
 	singleton = nullptr;
 	skeleton_shader.shader.version_free(skeleton_shader.shader_version);
 }
@@ -876,6 +892,23 @@ void MeshStorage::mesh_clear(RID p_mesh) {
 }
 
 void MeshStorage::_mesh_surface_generate_version_for_input_mask(Mesh::Surface::Version &v, Mesh::Surface *s, uint64_t p_input_mask, bool p_uses_motion_vectors, MeshInstance::Surface *mis, int p_current_vertex_buffer, int p_prev_vertex_buffer) {
+	if (trace_vao_creations()) {
+		if (mis) {
+			traced_deformed_vao_creations.fetch_add(1, std::memory_order_relaxed);
+		} else {
+			traced_static_vao_creations.fetch_add(1, std::memory_order_relaxed);
+			if (!p_uses_motion_vectors) {
+				const uint64_t present = s->format & ((uint64_t(1) << RSE::ARRAY_INDEX) - 1);
+				// The caller has appended the new slot; inspect prior initialized slots only.
+				for (uint32_t i = 0; i + 1 < s->version_count; i++) {
+					if (!s->versions[i].uses_motion_vectors && (s->versions[i].input_mask & present) == (p_input_mask & present)) {
+						traced_equivalent_static_vao_creations.fetch_add(1, std::memory_order_relaxed);
+						break;
+					}
+				}
+			}
+		}
+	}
 	Mesh::Surface::Attrib attribs[RSE::ARRAY_MAX];
 
 	int position_stride = 0; // Vertex position only.

@@ -31,6 +31,9 @@
 #include "dynamic_bvh.h"
 
 void DynamicBVH::_delete_node(Node *p_node) {
+	if (p_node->query_volume) {
+		memdelete(p_node->query_volume);
+	}
 	node_allocator.free(p_node);
 }
 
@@ -367,6 +370,17 @@ bool DynamicBVH::update(const ID &p_id, const AABB &p_box) {
 	volume.min = p_box.position;
 	volume.max = p_box.position + p_box.size;
 
+	if (leaf->query_volume) {
+		// Restore the same virtual leaf bounds the ordinary update would retain.
+		if (leaf->query_volume->min.is_equal_approx(volume.min) && leaf->query_volume->max.is_equal_approx(volume.max)) {
+			volume = *leaf->query_volume;
+		}
+		memdelete(leaf->query_volume);
+		leaf->query_volume = nullptr;
+		leaf->volume = volume;
+		_update(leaf, lkhd);
+		return true;
+	}
 	if (leaf->volume.min.is_equal_approx(volume.min) && leaf->volume.max.is_equal_approx(volume.max)) {
 		// noop
 		return false;
@@ -384,6 +398,33 @@ bool DynamicBVH::update(const ID &p_id, const AABB &p_box) {
 	}
 	leaf->volume = volume;
 	_insert_leaf(base, leaf);
+	return true;
+}
+
+bool DynamicBVH::update_conservative(const ID &p_id, const AABB &p_box, real_t p_margin) {
+	ERR_FAIL_COND_V(!p_id.is_valid(), false);
+	ERR_FAIL_COND_V(!Math::is_finite(p_margin) || p_margin <= 0, false);
+	Node *leaf = p_id.node;
+	Volume query;
+	query.min = p_box.position;
+	query.max = p_box.position + p_box.size;
+	const Volume &previous = leaf->query_volume ? *leaf->query_volume : leaf->volume;
+	if (previous.min.is_equal_approx(query.min) && previous.max.is_equal_approx(query.max)) {
+		return false;
+	}
+	if (!leaf->query_volume) {
+		leaf->query_volume = memnew(Volume);
+	}
+	*leaf->query_volume = query;
+	if (leaf->volume.contains(query)) {
+		return false;
+	}
+	const Vector3 margin(p_margin, p_margin, p_margin);
+	leaf->volume.min = query.min - margin;
+	leaf->volume.max = query.max + margin;
+	// _remove_leaf does not use this leaf's old volume; ancestor/sibling bounds
+	// are repaired before reinsertion, as in the ordinary update path.
+	_update(leaf, lkhd);
 	return true;
 }
 

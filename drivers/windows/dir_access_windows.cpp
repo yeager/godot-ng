@@ -354,6 +354,14 @@ Error DirAccessWindows::rename(String p_path, String p_new_path) {
 	}
 }
 
+Error DirAccessWindows::replace_file(String p_path, String p_new_path) {
+	const Char16String source = fix_path(p_path).utf16();
+	const Char16String destination = fix_path(p_new_path).utf16();
+	// The temporary cache is in the destination directory. Do not allow a
+	// cross-volume copy/delete fallback or explicitly remove the old file.
+	return MoveFileExW((LPCWSTR)source.get_data(), (LPCWSTR)destination.get_data(), MOVEFILE_REPLACE_EXISTING) != 0 ? OK : FAILED;
+}
+
 Error DirAccessWindows::remove(String p_path) {
 	String path = fix_path(p_path);
 	const Char16String &path_utf16 = path.utf16();

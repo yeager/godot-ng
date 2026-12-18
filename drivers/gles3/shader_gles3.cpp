@@ -34,7 +34,13 @@
 
 #include "core/io/compression.h"
 #include "core/io/dir_access.h"
+#include "core/io/file_access_memory.h"
+#include "core/io/stream_peer.h"
+#include "core/os/os.h"
+#include "servers/rendering/rendering_server.h"
 #include "core/string/string_builder.h"
+#include "drivers/gles3/gl_cache_writer.h"
+#include "drivers/gles3/gl_binary_snapshots.h"
 #include "drivers/gles3/rasterizer_util_gles3.h"
 #include "drivers/gles3/storage/config.h"
 
@@ -317,7 +323,41 @@ void ShaderGLES3::_get_uniform_locations(Version::Specialization &spec, Version 
 	glUseProgram(0);
 }
 
+namespace {
+const Vector<String> &scene_prewarm_hints() {
+	static const Vector<String> hints = OS::get_singleton()->get_environment("GODOT_NG_PREWARM_GL_SCENE").split(",", false);
+	return hints;
+}
+
+// Opt-in CPU wall times. No extra GL synchronization or GPU queries.
+struct ShaderPhaseTimer {
+	const String &shader;
+	const char *phase;
+	uint64_t start = 0;
+
+	ShaderPhaseTimer(const String &p_shader, const char *p_phase) :
+			shader(p_shader), phase(p_phase) {
+		static const bool enabled = OS::get_singleton()->get_environment("GODOT_NG_TRACE_GL_SHADERS") == "1";
+		if (enabled) {
+			start = OS::get_singleton()->get_ticks_usec();
+		}
+	}
+
+	~ShaderPhaseTimer() {
+		if (start) {
+			const uint64_t elapsed = OS::get_singleton()->get_ticks_usec() - start;
+			print_line(vformat("GL phase | %s | %s | %d", shader, phase, elapsed));
+		}
+	}
+};
+} // namespace
+
 void ShaderGLES3::_compile_specialization(Version::Specialization &spec, uint32_t p_variant, Version *p_version, uint64_t p_specialization) {
+	static const bool trace_ids = OS::get_singleton()->get_environment("GODOT_NG_TRACE_GL_SHADERS") == "1";
+	if (trace_ids) {
+		print_line(vformat("GL program | %s | %s | %d | %s", name, _version_get_sha1(p_version), p_variant, String::num_uint64(p_specialization)));
+	}
+	ShaderPhaseTimer phase_timer(name, "compile_link");
 	spec.id = glCreateProgram();
 	spec.ok = false;
 	GLint status;
@@ -558,6 +598,7 @@ static const uint32_t cache_file_version = 3;
 #endif
 
 bool ShaderGLES3::_load_from_cache(Version *p_version) {
+	ShaderPhaseTimer phase_timer(name, "load");
 #ifdef WEB_ENABLED // not supported in webgl
 	return false;
 #else
@@ -569,7 +610,20 @@ bool ShaderGLES3::_load_from_cache(Version *p_version) {
 	String sha1 = _version_get_sha1(p_version);
 	String path = shader_cache_dir.path_join(name).path_join(base_sha256).path_join(sha1) + ".cache";
 
-	Ref<FileAccess> f = FileAccess::open(path, FileAccess::READ);
+	// Keep the snapshot alive until the memory-backed reader has been destroyed.
+	PackedByteArray snapshot;
+	Ref<FileAccess> f;
+	if (GLES3::GLCacheWriter::enabled()) {
+		snapshot = GLES3::GLCacheWriter::instance().latest(path);
+	}
+	if (snapshot.is_empty()) {
+		f = FileAccess::open(path, FileAccess::READ);
+	} else {
+		Ref<FileAccessMemory> reader;
+		reader.instantiate();
+		ERR_FAIL_COND_V(reader->open_custom(snapshot.ptr(), snapshot.size()) != OK, false);
+		f = reader;
+	}
 	if (f.is_null()) {
 		return false;
 	}
@@ -644,6 +698,7 @@ bool ShaderGLES3::_load_from_cache(Version *p_version) {
 }
 
 void ShaderGLES3::_save_to_cache(Version *p_version) {
+	ShaderPhaseTimer phase_timer(name, "save");
 #ifdef WEB_ENABLED // not supported in webgl
 	return;
 #else
@@ -656,40 +711,92 @@ void ShaderGLES3::_save_to_cache(Version *p_version) {
 	String sha1 = _version_get_sha1(p_version);
 	String path = shader_cache_dir.path_join(name).path_join(base_sha256).path_join(sha1) + ".cache";
 
-	Error error;
-	Ref<FileAccess> f = FileAccess::open(path, FileAccess::WRITE, &error);
-	ERR_FAIL_COND(f.is_null());
-	f->store_buffer((const uint8_t *)shader_file_header, 4);
-	f->store_32(cache_file_version);
-	f->store_32(variant_count);
+	const bool async_write = GLES3::GLCacheWriter::enabled();
+	Ref<StreamPeerBuffer> buffer;
+	Ref<FileAccess> f;
+	if (async_write) {
+		buffer.instantiate();
+	} else {
+		ShaderPhaseTimer open_timer(name, "save_open");
+		f = FileAccess::open(path, FileAccess::WRITE);
+		ERR_FAIL_COND(f.is_null());
+	}
+	auto store_32 = [&](uint32_t p_value) {
+		if (async_write) {
+			buffer->put_u32(p_value);
+		} else {
+			f->store_32(p_value);
+		}
+	};
+	auto store_64 = [&](uint64_t p_value) {
+		if (async_write) {
+			buffer->put_u64(p_value);
+		} else {
+			f->store_64(p_value);
+		}
+	};
+	auto store_buffer = [&](const uint8_t *p_data, int p_size) {
+		if (async_write) {
+			buffer->put_data(p_data, p_size);
+		} else {
+			ShaderPhaseTimer write_timer(name, "save_write_buffer");
+			f->store_buffer(p_data, p_size);
+		}
+	};
+	store_buffer((const uint8_t *)shader_file_header, 4);
+	store_32(cache_file_version);
+	store_32(variant_count);
 
 	for (int i = 0; i < variant_count; i++) {
 		int cache_specialization_count = p_version->variants[i].size();
-		f->store_32(cache_specialization_count);
+		store_32(cache_specialization_count);
 
 		for (KeyValue<uint64_t, ShaderGLES3::Version::Specialization> &kv : p_version->variants[i]) {
 			const uint64_t specialization_key = kv.key;
-			f->store_64(specialization_key);
+			store_64(specialization_key);
 
 			const Version::Specialization *specialization = &kv.value;
-			GLint program_size = 0;
-			glGetProgramiv(specialization->id, GL_PROGRAM_BINARY_LENGTH, &program_size);
-			if (program_size == 0) {
-				f->store_32(0);
-				continue;
-			}
+			const bool reuse = GLES3::GLBinarySnapshots::enabled();
 			PackedByteArray compiled_program;
-			compiled_program.resize(program_size);
-			GLenum binary_format = 0;
-			glGetProgramBinary(specialization->id, program_size, nullptr, &binary_format, compiled_program.ptrw());
-			if (program_size != compiled_program.size()) {
-				f->store_32(0);
-				continue;
+			uint32_t binary_format = 0;
+			if (reuse && GLES3::GLBinarySnapshots::instance().get(this, specialization->id, compiled_program, binary_format)) {
+				ShaderPhaseTimer reuse_timer(name, "save_binary_reuse");
+			} else {
+				GLint program_size = 0;
+				{
+					ShaderPhaseTimer length_timer(name, "save_binary_length");
+					glGetProgramiv(specialization->id, GL_PROGRAM_BINARY_LENGTH, &program_size);
+				}
+				if (program_size <= 0) {
+					store_32(0);
+					continue;
+				}
+				compiled_program.resize(program_size);
+				GLsizei actual_size = reuse ? 0 : program_size;
+				{
+					ShaderPhaseTimer binary_timer(name, "save_binary_extract");
+					glGetProgramBinary(specialization->id, program_size, reuse ? &actual_size : nullptr, &binary_format, compiled_program.ptrw());
+				}
+				if (actual_size <= 0 || actual_size > program_size) {
+					store_32(0);
+					continue;
+				}
+				compiled_program.resize(actual_size);
+				if (reuse) {
+					GLES3::GLBinarySnapshots::instance().put(this, specialization->id, compiled_program, binary_format);
+				}
 			}
-			f->store_32(program_size);
-			f->store_32(binary_format);
-			f->store_buffer(compiled_program.ptr(), compiled_program.size());
+			const int program_size = compiled_program.size();
+			store_32(program_size);
+			store_32(binary_format);
+			store_buffer(compiled_program.ptr(), compiled_program.size());
 		}
+	}
+	if (async_write) {
+		GLES3::GLCacheWriter::instance().enqueue(path, buffer->get_data_array());
+	}
+	if (GLES3::GLBinarySnapshots::enabled() && OS::get_singleton()->get_environment("GODOT_NG_TRACE_GL_SHADERS") == "1") {
+		print_line("GL binary snapshots | " + GLES3::GLBinarySnapshots::instance().stats());
 	}
 #endif // WEB_ENABLED
 }
@@ -703,6 +810,9 @@ void ShaderGLES3::_clear_version(Version *p_version) {
 	for (int i = 0; i < variant_count; i++) {
 		for (KeyValue<uint64_t, Version::Specialization> &kv : p_version->variants[i]) {
 			if (kv.value.id != 0) {
+				if (GLES3::GLBinarySnapshots::enabled()) {
+					GLES3::GLBinarySnapshots::instance().erase(this, kv.value.id);
+				}
 				glDeleteShader(kv.value.vert_id);
 				glDeleteShader(kv.value.frag_id);
 				glDeleteProgram(kv.value.id);
@@ -711,12 +821,54 @@ void ShaderGLES3::_clear_version(Version *p_version) {
 	}
 
 	p_version->variants.clear();
+	if (GLES3::GLBinarySnapshots::enabled() && OS::get_singleton()->get_environment("GODOT_NG_TRACE_GL_SHADERS") == "1") {
+		print_line("GL binary snapshots clear | " + GLES3::GLBinarySnapshots::instance().stats());
+	}
 }
 
 void ShaderGLES3::_initialize_version(Version *p_version) {
 	ERR_FAIL_COND(p_version->variants.size() > 0);
 	bool use_cache = shader_cache_dir_valid && !(feedback_count > 0 && GLES3::Config::get_singleton()->disable_transform_feedback_shader_cache);
-	if (use_cache && _load_from_cache(p_version)) {
+	const bool loaded = use_cache && _load_from_cache(p_version);
+	static const bool lazy_scene = OS::get_singleton()->get_environment("GODOT_NG_LAZY_GL_SCENE") == "1";
+	if (lazy_scene && use_cache && name == "SceneShaderGLES3") {
+		// Preserve cache indexing even when no specialization was requested yet.
+		if (!loaded) {
+			p_version->variants.resize(variant_count);
+		}
+		// Comma-separated version SHA1:variant:mask entries from GL program traces.
+		const Vector<String> &hints = scene_prewarm_hints();
+		if (hints.is_empty()) {
+			return;
+		}
+		const String prefix = _version_get_sha1(p_version) + ":";
+		bool added = false;
+		for (const String &entry : hints) {
+			if (!entry.begins_with(prefix)) {
+				continue;
+			}
+			const Vector<String> hint = entry.split(":");
+			if (hint.size() != 3 || !hint[1].is_valid_int() || !hint[2].is_valid_int()) {
+				continue;
+			}
+			const int64_t variant = hint[1].to_int();
+			const int64_t mask = hint[2].to_int();
+			if (variant < 0 || variant >= variant_count || mask < 0 || (specialization_count < 63 && (mask >> specialization_count) != 0)) {
+				continue;
+			}
+			if (!p_version->variants[variant].has(mask)) {
+				Version::Specialization spec;
+				_compile_specialization(spec, variant, p_version, mask);
+				p_version->variants[variant].insert(mask, spec);
+				added |= spec.ok;
+			}
+		}
+		if (added) {
+			_save_to_cache(p_version);
+		}
+		return;
+	}
+	if (loaded) {
 		return;
 	}
 	p_version->variants.reserve(variant_count);
@@ -751,6 +903,18 @@ void ShaderGLES3::version_set_code(RID p_version, const HashMap<String, String> 
 		version->custom_defines.push_back(p_custom_defines[i].utf8());
 	}
 
+	// A version may be registered long before its first draw. Only eagerly
+	// initialize explicitly profiled materials on the GL context thread.
+	static const bool eager_hints = OS::get_singleton()->get_environment("GODOT_NG_LAZY_GL_SCENE") == "1" && !scene_prewarm_hints().is_empty();
+	if (!p_initialize && eager_hints && shader_cache_dir_valid && name == "SceneShaderGLES3" && RenderingServer::get_singleton()->is_on_render_thread()) {
+		const String prefix = _version_get_sha1(version) + ":";
+		for (const String &entry : scene_prewarm_hints()) {
+			if (entry.begins_with(prefix)) {
+				p_initialize = true;
+				break;
+			}
+		}
+	}
 	if (p_initialize) {
 		_initialize_version(version);
 	}

@@ -179,6 +179,7 @@ layout(location = 21) in highp uvec4 prev_instance_color_custom_data;
 #endif // RENDER_MOTION_VECTORS
 
 #define FLAGS_NON_UNIFORM_SCALE (1 << 4)
+#define FLAGS_WORLD_MATRIX_CONTROL (1 << 16)
 
 uniform highp sampler2D global_shader_parameters_texture; //texunit:-1
 
@@ -625,7 +626,13 @@ void vertex_shader(vec4 vertex_angle_attrib_input,
 	highp mat4 model_matrix = world_transform_input;
 #ifdef USE_INSTANCING
 	highp mat4 m = mat4(instance_xform0_input, instance_xform1_input, instance_xform2_input, vec4(0.0, 0.0, 0.0, 1.0));
-	model_matrix = model_matrix * transpose(m);
+	// Opt-in native diagnostic retains the group transform for culling/normal flags,
+	// but supplies the original MeshInstance world matrix without GPU concatenation.
+	if (bool(model_flags_input & uint(FLAGS_WORLD_MATRIX_CONTROL))) {
+		model_matrix = transpose(m);
+	} else {
+		model_matrix = model_matrix * transpose(m);
+	}
 #endif
 
 #ifdef NORMAL_USED
@@ -1075,6 +1082,7 @@ void main() {
 #endif
 
 #define FLAGS_NON_UNIFORM_SCALE (1 << 4)
+#define FLAGS_WORLD_MATRIX_CONTROL (1 << 16)
 
 /* Varyings */
 
@@ -1808,6 +1816,13 @@ void light_process_omni(uint idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f
 	vec3 light_rel_vec = omni_lights[idx].position - vertex;
 	float light_length = length(light_rel_vec);
 	float omni_attenuation = get_omni_spot_attenuation(light_length, omni_lights[idx].inv_radius, omni_lights[idx].attenuation);
+#if defined(NG_SKIP_ZERO_LOCAL_LIGHT) && !defined(LIGHT_CODE_USED) && !defined(USE_SHADOW_TO_OPACITY)
+	// Preserve custom light/alpha side effects and every positive contribution.
+	if (omni_attenuation == 0.0) {
+		return;
+	}
+#endif
+
 	vec3 color = omni_lights[idx].color;
 	float size_A = 0.0;
 
@@ -2008,6 +2023,13 @@ void light_process_spot(uint idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f
 
 	mediump float cone_attenuation = spot_lights[idx].cone_attenuation;
 	spot_attenuation *= 1.0 - pow(spot_rim, cone_attenuation);
+#if defined(NG_SKIP_ZERO_LOCAL_LIGHT) && !defined(LIGHT_CODE_USED) && !defined(USE_SHADOW_TO_OPACITY)
+	// Preserve custom light/alpha side effects and every positive contribution.
+	if (spot_attenuation == 0.0) {
+		return;
+	}
+#endif
+
 
 	vec3 color = spot_lights[idx].color;
 

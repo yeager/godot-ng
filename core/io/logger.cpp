@@ -34,6 +34,8 @@
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/object/script_backtrace.h"
+#include "core/os/os.h"
+#include "core/os/thread.h"
 #include "core/os/time.h"
 #include "core/string/regex.h"
 #include "core/templates/rb_set.h"
@@ -196,16 +198,35 @@ void RotatedFileLogger::logv(const char *p_format, va_list p_list, bool p_err) {
 		// Strip ANSI escape codes (such as those inserted by `print_rich()`)
 		// before writing to file, as text editors cannot display those
 		// correctly.
-		file->store_string(strip_ansi_regex->sub(String::utf8(buf), "", true));
+		const String message = strip_ansi_regex->sub(String::utf8(buf), "", true);
+		OS *os = OS::get_singleton();
+		static const bool trace_log_io = os && os->get_environment("GODOT_NG_TRACE_LOG_IO") == "1";
+		static const uint64_t minimum_usec = os && !os->get_environment("GODOT_NG_TRACE_LOG_IO_MIN_USEC").is_empty() ? uint64_t(MAX(int64_t(0), os->get_environment("GODOT_NG_TRACE_LOG_IO_MIN_USEC").to_int())) : 100000;
+		const uint64_t store_started = trace_log_io ? os->get_ticks_usec() : 0;
+		file->store_string(message);
+		const uint64_t store_usec = trace_log_io ? os->get_ticks_usec() - store_started : 0;
 
 		if (len >= static_buf_size) {
 			Memory::free_static(buf);
 		}
 
+		uint64_t flush_usec = 0;
 		if (p_err || _flush_stdout_on_print) {
+			const uint64_t flush_started = trace_log_io ? os->get_ticks_usec() : 0;
 			// Don't always flush when printing stdout to avoid performance
 			// issues when `print()` is spammed in release builds.
 			file->flush();
+			if (trace_log_io) {
+				flush_usec = os->get_ticks_usec() - flush_started;
+			}
+		}
+		if (trace_log_io && (store_usec >= minimum_usec || flush_usec >= minimum_usec)) {
+			// Bypass Logger to avoid recursively writing this diagnostic to the measured file.
+			// No message contents are copied into the diagnostic stream.
+			fprintf(stderr, "LOG_FILE_IO | start=%llu | end=%llu | store_us=%llu | flush_us=%llu | bytes=%d | thread=%llu | main_thread=%d | path=%s\n",
+					(unsigned long long)store_started, (unsigned long long)os->get_ticks_usec(),
+					(unsigned long long)store_usec, (unsigned long long)flush_usec, len,
+					(unsigned long long)Thread::get_caller_id(), int(Thread::is_main_thread()), base_path.utf8().get_data());
 		}
 	}
 }

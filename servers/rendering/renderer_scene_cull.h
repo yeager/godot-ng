@@ -38,6 +38,7 @@
 #include "core/templates/paged_array.h"
 #include "core/templates/pass_func.h"
 #include "core/templates/rid_owner.h"
+#include "core/templates/fixed_vector.h"
 #include "core/templates/self_list.h"
 #include "servers/rendering/instance_uniforms.h"
 #include "servers/rendering/renderer_scene_occlusion_cull.h"
@@ -820,7 +821,70 @@ public:
 
 	mutable uint64_t pair_pass = 1;
 
+	struct PairRecordTrace {
+		struct Event {
+			bool paired;
+			Instance *other;
+		};
+		LocalVector<Instance *> query;
+		Vector<Instance *> old;
+		LocalVector<Event> events;
+		HashMap<Instance *, Vector<Instance *>> endpoint_before;
+		uint32_t allocated = 0;
+		uint32_t freed = 0;
+		uint32_t reused = 0;
+
+		static Vector<Instance *> neighbors(Instance *p_instance) {
+			Vector<Instance *> result;
+			for (const SelfList<InstancePair> *entry = p_instance->pairs.first(); entry; entry = entry->next()) {
+				const InstancePair *record = entry->self();
+				result.push_back(record->a == p_instance ? record->b : record->a);
+			}
+			return result;
+		}
+		void remember(Instance *p_instance) {
+			if (!endpoint_before.has(p_instance)) {
+				endpoint_before.insert(p_instance, neighbors(p_instance));
+			}
+		}
+		void snapshot(Instance *p_instance) {
+			old = neighbors(p_instance);
+			remember(p_instance);
+			for (Instance *other : old) {
+				remember(other);
+			}
+			for (Instance *other : query) {
+				remember(other);
+			}
+		}
+		bool endpoints_match(Instance *p_instance) const {
+			for (const KeyValue<Instance *, Vector<Instance *>> &entry : endpoint_before) {
+				Vector<Instance *> expected;
+				for (Instance *other : query) {
+					if (entry.key == p_instance) {
+						expected.push_back(other);
+					} else if (entry.key == other) {
+						expected.push_back(p_instance);
+					}
+				}
+				if (entry.key != p_instance) {
+					for (Instance *other : entry.value) {
+						if (other != p_instance) {
+							expected.push_back(other);
+						}
+					}
+				}
+				if (neighbors(entry.key) != expected) {
+					return false;
+				}
+			}
+			return true;
+		}
+	};
+
 	struct PairInstances {
+		PairRecordTrace *trace = nullptr;
+		bool reuse_records = false;
 		Instance *instance = nullptr;
 		PagedAllocator<InstancePair> *pair_allocator = nullptr;
 		SelfList<InstancePair>::List pairs_found;
@@ -828,14 +892,30 @@ public:
 		DynamicBVH *bvh2 = nullptr; //some may need to cull in two
 		uint32_t pair_mask;
 		uint64_t pair_pass;
+		FixedVector<Instance *, 32> found_inline;
+		LocalVector<Instance *> found_overflow;
 
 		_FORCE_INLINE_ bool operator()(void *p_data) {
 			Instance *p_instance = (Instance *)p_data;
 
 			if (instance != p_instance && instance->transformed_aabb.intersects(p_instance->transformed_aabb) && (pair_mask & (1 << p_instance->base_type))) {
+				if (trace) {
+					trace->query.push_back(p_instance);
+				}
 				//test is more coarse in indexer
 				p_instance->pair_check = pair_pass;
+				if (reuse_records) {
+					if (found_inline.size() < 32) {
+						found_inline.push_back(p_instance);
+					} else {
+						found_overflow.push_back(p_instance);
+					}
+					return false;
+				}
 				InstancePair *pair = pair_allocator->alloc();
+				if (trace) {
+					trace->allocated++;
+				}
 				pair->a = instance;
 				pair->b = p_instance;
 				pairs_found.add(&pair->list_a);
@@ -850,11 +930,72 @@ public:
 			if (bvh2) {
 				bvh2->aabb_query(instance->transformed_aabb, *this);
 			}
+			if (trace) {
+				trace->snapshot(instance);
+			}
+			if (reuse_records) {
+				SelfList<InstancePair>::List spare;
+				while (instance->pairs.first()) {
+					InstancePair *old = instance->pairs.first()->self();
+					Instance *other = instance == old->a ? old->b : old->a;
+					if (other->pair_check != pair_pass) {
+						if (trace) {
+							trace->events.push_back({ false, other });
+						}
+						_instance_unpair(instance, other);
+					} else {
+						other->pair_check = 0;
+					}
+					// Match destructor unlinking order; callbacks run before detaching.
+					old->b->pairs.remove(&old->list_b);
+					old->a->pairs.remove(&old->list_a);
+					spare.add(&old->list_a);
+				}
+				// SelfList.add prepends. Reverse the original query order exactly,
+				// including the overflow; no overlap or callback may be discarded.
+				for (uint32_t remaining = found_inline.size() + found_overflow.size(); remaining > 0; remaining--) {
+					const uint32_t index = remaining - 1;
+					Instance *other = index < found_inline.size() ? found_inline[index] : found_overflow[index - found_inline.size()];
+					InstancePair *record;
+					if (spare.first()) {
+						record = spare.first()->self();
+						spare.remove(&record->list_a);
+						if (trace) {
+							trace->reused++;
+						}
+					} else {
+						record = pair_allocator->alloc();
+						if (trace) {
+							trace->allocated++;
+						}
+					}
+					record->a = instance;
+					record->b = other;
+					if (other->pair_check == pair_pass) {
+						if (trace) {
+							trace->events.push_back({ true, other });
+						}
+						_instance_pair(instance, other);
+					}
+					instance->pairs.add(&record->list_a);
+					other->pairs.add(&record->list_b);
+				}
+				while (spare.first()) {
+					pair_allocator->free(spare.first()->self());
+					if (trace) {
+						trace->freed++;
+					}
+				}
+				return;
+			}
 			while (instance->pairs.first()) {
 				InstancePair *pair = instance->pairs.first()->self();
 				Instance *other_instance = instance == pair->a ? pair->b : pair->a;
 				if (other_instance->pair_check != pair_pass) {
 					//unpaired
+					if (trace) {
+						trace->events.push_back({ false, other_instance });
+					}
 					_instance_unpair(instance, other_instance);
 				} else {
 					//kept
@@ -862,6 +1003,9 @@ public:
 				}
 
 				pair_allocator->free(pair);
+				if (trace) {
+					trace->freed++;
+				}
 			}
 			while (pairs_found.first()) {
 				InstancePair *pair = pairs_found.first()->self();
@@ -869,6 +1013,9 @@ public:
 
 				if (pair->b->pair_check == pair_pass) {
 					//paired
+					if (trace) {
+						trace->events.push_back({ true, pair->b });
+					}
 					_instance_pair(instance, pair->b);
 				}
 				pair->a->pairs.add(&pair->list_a);

@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "rasterizer_gles3.h"
+#include "gl_cache_writer.h"
 
 #ifdef GLES3_ENABLED
 
@@ -219,6 +220,7 @@ void RasterizerGLES3::finalize() {
 	memdelete(texture_storage);
 	memdelete(utilities);
 	memdelete(config);
+	GLES3::GLCacheWriter::instance().finish();
 }
 
 void RasterizerGLES3::make_current(bool p_gles_over_gl) {

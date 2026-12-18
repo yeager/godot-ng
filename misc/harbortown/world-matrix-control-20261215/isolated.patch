@@ -1,0 +1,74 @@
+--- a/drivers/gles3/rasterizer_scene_gles3.cpp
++++ b/drivers/gles3/rasterizer_scene_gles3.cpp
+@@ -1339,6 +1339,11 @@
+ 		}
+ 	}
+ 
++	// Debug control only: startup opt-in plus an explicit runtime MultiMesh RID whitelist.
++	// Group bounds, lighting, mirror and non-uniform normal flags remain untouched.
++	static const bool world_matrix_control_enabled = OS::get_singleton()->get_environment("GODOT_NG_WORLD_MATRIX_CONTROL") == "1";
++	const String world_matrix_control_rids = world_matrix_control_enabled ? OS::get_singleton()->get_environment("GODOT_NG_WORLD_MATRIX_CONTROL_RIDS") : String();
++	static HashSet<uint64_t> world_matrix_control_reported;
+ 	//fill list
+ 
+ 	for (int i = 0; i < (int)p_render_data->instances->size(); i++) {
+@@ -1362,6 +1367,15 @@
+ 
+ 		if (inst->non_uniform_scale) {
+ 			flags |= INSTANCE_DATA_FLAGS_NON_UNIFORM_SCALE;
++		}
++
++		if (world_matrix_control_enabled && inst->data->base_type == RSE::INSTANCE_MULTIMESH &&
++				world_matrix_control_rids.contains("," + uitos(inst->data->base.get_id()) + ",")) {
++			flags |= INSTANCE_DATA_FLAG_WORLD_MATRIX_CONTROL;
++			if (!world_matrix_control_reported.has(inst->data->base.get_id())) {
++				world_matrix_control_reported.insert(inst->data->base.get_id());
++				print_line("NG_WORLD_MATRIX_CONTROL rid=" + uitos(inst->data->base.get_id()) + " non_uniform=" + itos(inst->non_uniform_scale ? 1 : 0));
++			}
+ 		}
+ 
+ 		// Sets the index values for lookup in the shader
+--- a/drivers/gles3/rasterizer_scene_gles3.h
++++ b/drivers/gles3/rasterizer_scene_gles3.h
+@@ -395,6 +395,8 @@
+ 		INSTANCE_DATA_FLAG_MULTIMESH_FORMAT_2D = 1 << 13,
+ 		INSTANCE_DATA_FLAG_MULTIMESH_HAS_COLOR = 1 << 14,
+ 		INSTANCE_DATA_FLAG_MULTIMESH_HAS_CUSTOM_DATA = 1 << 15,
++		// Diagnostic-only whitelist: instance matrices already contain full world transforms.
++		INSTANCE_DATA_FLAG_WORLD_MATRIX_CONTROL = 1 << 16,
+ 	};
+ 
+ 	static void _geometry_instance_dependency_changed(Dependency::DependencyChangedNotification p_notification, DependencyTracker *p_tracker);
+--- a/drivers/gles3/shaders/scene.glsl
++++ b/drivers/gles3/shaders/scene.glsl
+@@ -179,6 +179,7 @@
+ #endif // RENDER_MOTION_VECTORS
+ 
+ #define FLAGS_NON_UNIFORM_SCALE (1 << 4)
++#define FLAGS_WORLD_MATRIX_CONTROL (1 << 16)
+ 
+ uniform highp sampler2D global_shader_parameters_texture; //texunit:-1
+ 
+@@ -625,7 +626,13 @@
+ 	highp mat4 model_matrix = world_transform_input;
+ #ifdef USE_INSTANCING
+ 	highp mat4 m = mat4(instance_xform0_input, instance_xform1_input, instance_xform2_input, vec4(0.0, 0.0, 0.0, 1.0));
+-	model_matrix = model_matrix * transpose(m);
++	// Opt-in native diagnostic retains the group transform for culling/normal flags,
++	// but supplies the original MeshInstance world matrix without GPU concatenation.
++	if (bool(model_flags_input & uint(FLAGS_WORLD_MATRIX_CONTROL))) {
++		model_matrix = transpose(m);
++	} else {
++		model_matrix = model_matrix * transpose(m);
++	}
+ #endif
+ 
+ #ifdef NORMAL_USED
+@@ -1075,6 +1082,7 @@
+ #endif
+ 
+ #define FLAGS_NON_UNIFORM_SCALE (1 << 4)
++#define FLAGS_WORLD_MATRIX_CONTROL (1 << 16)
+ 
+ /* Varyings */
+ 

@@ -32,6 +32,7 @@
 
 #ifdef GLES3_ENABLED
 
+#include "core/os/os.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rid_owner.h"
 #include "core/templates/self_list.h"
@@ -411,6 +412,16 @@ public:
 		}
 	}
 
+	// Explicit diagnostic-only LOD selection reuses the original native index buffer.
+	_FORCE_INLINE_ bool mesh_surface_get_control_lod(void *p_surface, uint32_t p_lod, uint32_t &r_index_count) const {
+		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
+		if (!s || p_lod > s->lod_count) {
+			return false;
+		}
+		r_index_count = p_lod == 0 ? s->index_count : s->lods[p_lod - 1].index_count;
+		return true;
+	}
+
 	_FORCE_INLINE_ GLuint mesh_surface_get_index_buffer(void *p_surface, uint32_t p_lod) const {
 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
 
@@ -440,6 +451,13 @@ public:
 	// Use this to cache Vertex Array Objects so they are only generated once
 	_FORCE_INLINE_ void mesh_surface_get_vertex_arrays_and_format(void *p_surface, uint64_t p_input_mask, bool p_uses_motion_vectors, GLuint &r_vertex_array_gl) {
 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
+
+		// Opt-in experiment: VAO attributes depend only on present array slots.
+		// Keep motion-vector state as its own key and leave deformed meshes alone.
+		static const bool canonical_mask = OS::get_singleton()->get_environment("GODOT_NG_CANONICAL_VAO_MASK") == "1";
+		if (canonical_mask && !p_uses_motion_vectors) {
+			p_input_mask &= s->format & ((uint64_t(1) << RSE::ARRAY_INDEX) - 1);
+		}
 
 		s->version_lock.lock();
 

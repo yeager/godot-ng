@@ -1,0 +1,7 @@
+# GLES MultiMesh LOD primitive statistics
+
+The LOD-enabled branch in RasterizerSceneGLES3::_fill_render_list counted one surface's primitives regardless of visible instance count. Match the existing non-LOD branch by multiplying the statistic by positive instance_count (ordinary geometry retains multiplier1). Draw submission, geometry, shaders and LOD selection are unchanged.
+
+Local verification in the game checkout: tools/multimesh_lod_counter_probe.gd creates identical box images from72baseindices/36LODindices, asserts actual nativeLOD storage, and exercises32cases (visible counts0/1/3/5, nativeLOD on/off, viewportLOD threshold0/1, original meshes/MultiMesh). Before: counts3/5 with enabledLOD report12instead36/60. After: all32correct,28within-count image comparisons and32before/after comparisons exact. Reuse tools/audit_multimesh_lod_counter.py and compare_frozen_captures.py. Complete evidence lives in the game checkout docs/test-reviews/multimesh-lod-statistics-20261215.
+
+Use the freshly built local bin/godot.linuxbsd.editor.x86_64 with --path GAME_CHECKOUT --script res://tools/multimesh_lod_counter_probe.gd -- --require-correct-counters --output-dir=FRESH_ABSOLUTE_DIRECTORY and a fresh XDG_DATA_HOME. Default auditor requires all counters correct; --expect-legacy-undercount is diagnosis only. Visible opaque Linux/AMD Compatibility verified; no FPS benefit or cross-platform/shadow/particle runtime proof claimed. This change is local to the yeager fork; installed game engine/pin/templates unchanged, no official Godot submission.

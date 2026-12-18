@@ -1,0 +1,20 @@
+--- a/drivers/gles3/rasterizer_scene_gles3.cpp
++++ b/drivers/gles3/rasterizer_scene_gles3.cpp
+@@ -3286,7 +3286,7 @@
+ 			if (inventory_path.is_absolute_path() && !FileAccess::exists(inventory_path)) {
+ 				Ref<FileAccess> file = FileAccess::open(inventory_path, FileAccess::WRITE);
+ 				if (file.is_valid()) {
+-					file->store_line("geometry,material,shader,surface,lod,primitive,surface_flags,instance_flags,base_flags,mirror,layers,depth_layer,blockers,omni_lights,spot_lights,area_lights,projectors,softshadows");
++					file->store_line("geometry,material,shader,surface,lod,primitive,surface_flags,instance_flags,base_flags,mirror,layers,depth_layer,blockers,omni_lights,spot_lights,area_lights,projectors,softshadows,base_rid,origin_x,origin_y,origin_z,lod_model_scale,lod_bias");
+ 					auto light_signature = [](const LocalVector<uint32_t> &p_lights) {
+ 						String signature;
+ 						for (uint32_t light : p_lights) {
+@@ -3311,7 +3311,7 @@
+ 						blockers |= surface->flags & (GeometryInstanceSurface::FLAG_USES_SCREEN_TEXTURE | GeometryInstanceSurface::FLAG_USES_DEPTH_TEXTURE | GeometryInstanceSurface::FLAG_USES_NORMAL_TEXTURE) ? 1024 : 0;
+ 						blockers |= surface->flags & GeometryInstanceSurface::FLAG_PASS_ALPHA ? 2048 : 0;
+ 						const uint32_t material_id = uint32_t(surface->sort.material_id_low) | (uint32_t(surface->sort.material_id_hi) << 16);
+-						file->store_line(vformat("%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d", uint32_t(surface->sort.geometry_id), material_id, uint32_t(surface->sort.shader_id), surface->surface_index, surface->lod_index, uint32_t(surface->primitive), surface->flags, instance->flags_cache, instance->base_flags, uint32_t(instance->mirror), instance->layer_mask, uint32_t(surface->sort.depth_layer), blockers) + "," + light_signature(instance->omni_light_gl_cache) + "," + light_signature(instance->spot_light_gl_cache) + "," + light_signature(instance->area_light_gl_cache) + "," + itos(uint32_t(instance->using_projectors)) + "," + itos(uint32_t(instance->using_softshadows)));
++						file->store_line(vformat("%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d", uint32_t(surface->sort.geometry_id), material_id, uint32_t(surface->sort.shader_id), surface->surface_index, surface->lod_index, uint32_t(surface->primitive), surface->flags, instance->flags_cache, instance->base_flags, uint32_t(instance->mirror), instance->layer_mask, uint32_t(surface->sort.depth_layer), blockers) + "," + light_signature(instance->omni_light_gl_cache) + "," + light_signature(instance->spot_light_gl_cache) + "," + light_signature(instance->area_light_gl_cache) + "," + itos(uint32_t(instance->using_projectors)) + "," + itos(uint32_t(instance->using_softshadows)) + "," + uitos(instance->data->base.get_id()) + "," + String::num_real(instance->transform.origin.x) + "," + String::num_real(instance->transform.origin.y) + "," + String::num_real(instance->transform.origin.z) + "," + String::num_real(instance->lod_model_scale) + "," + String::num_real(instance->lod_bias));
+ 					}
+ 				}
+ 			}

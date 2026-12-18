@@ -32,6 +32,8 @@
 
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
+#include "core/io/file_access.h"
+#include "core/os/os.h"
 #include "core/math/geometry_3d.h"
 #include "core/object/callable_mp.h"
 #include "core/object/worker_thread_pool.h"
@@ -47,6 +49,201 @@
 #ifdef DEBUG_CULL_TIME
 #include "core/os/os.h"
 #endif
+
+// Opt-in observation at the existing occlusion and instance-cull boundaries.
+// Render-thread only; retain bounded rows and write once during shutdown.
+namespace {
+struct GodotNGCullProfile {
+	struct Row {
+		const char *phase;
+		uint64_t viewport;
+		double unix_start;
+		uint64_t ticks_start;
+		uint64_t duration;
+	};
+	String path;
+	LocalVector<Row> rows;
+	uint64_t dropped = 0;
+
+	GodotNGCullProfile() {
+		path = OS::get_singleton()->get_environment("GODOT_NG_CULL_PROFILE_PATH");
+		if (!path.is_empty() && (!path.is_absolute_path() || FileAccess::exists(path))) {
+			WARN_PRINT("Cull CPU profile requires a fresh absolute output path.");
+			path = String();
+		}
+		if (!path.is_empty()) {
+			rows.reserve(8192);
+		}
+	}
+
+	static GodotNGCullProfile &get() {
+		static GodotNGCullProfile profile;
+		return profile;
+	}
+
+	void record(const Row &p_row) {
+		if (rows.size() < 8192) {
+			rows.push_back(p_row);
+		} else {
+			dropped++;
+		}
+	}
+
+	void dump() {
+		if (path.is_empty()) {
+			return;
+		}
+		ERR_FAIL_COND_MSG(FileAccess::exists(path), "Refusing to overwrite an existing cull CPU profile.");
+		Ref<FileAccess> file = FileAccess::open(path, FileAccess::WRITE);
+		ERR_FAIL_COND_MSG(file.is_null(), "Could not write cull CPU profile.");
+		file->store_line("phase,viewport_id,start_unix,start_ticks_usec,duration_usec,dropped_events");
+		for (const Row &row : rows) {
+			file->store_line(vformat("%s,%d,%.9f,%d,%d,%d", row.phase, row.viewport, row.unix_start, row.ticks_start, row.duration, dropped));
+		}
+	}
+};
+
+struct GodotNGCullScope {
+	const char *phase;
+	RID viewport;
+	double unix_start = 0;
+	uint64_t ticks_start = 0;
+	bool active = false;
+
+	GodotNGCullScope(const char *p_phase, RID p_viewport) : phase(p_phase), viewport(p_viewport) {
+		active = !GodotNGCullProfile::get().path.is_empty();
+		if (active) {
+			unix_start = OS::get_singleton()->get_unix_time();
+			ticks_start = OS::get_singleton()->get_ticks_usec();
+		}
+	}
+
+	void finish() {
+		if (active) {
+			const uint64_t duration = OS::get_singleton()->get_ticks_usec() - ticks_start;
+			GodotNGCullProfile::get().record({ phase, viewport.get_id(), unix_start, ticks_start, duration });
+			active = false;
+		}
+	}
+
+	~GodotNGCullScope() { finish(); }
+};
+struct GodotNGPairRecordConfig {
+	bool reuse = false;
+	bool runtime_control = false;
+	bool trace = false;
+	bool trace_mode = false;
+	GodotNGPairRecordConfig() {
+		reuse = OS::get_singleton()->get_environment("GODOT_NG_REUSE_PAIR_RECORDS") == "1";
+		runtime_control = OS::get_singleton()->get_environment("GODOT_NG_PAIR_RECORD_RUNTIME_CONTROL") == "1";
+		trace = OS::get_singleton()->get_environment("GODOT_NG_TRACE_PAIR_RECORDS") == "1";
+		trace_mode = OS::get_singleton()->get_environment("GODOT_NG_TRACE_PAIR_RECORD_MODE") == "1";
+		if (trace_mode) {
+			print_line(vformat("PAIR_RECORD_MODE | enabled=%d", int(reuse)));
+		}
+	}
+	static GodotNGPairRecordConfig &get() {
+		static GodotNGPairRecordConfig config;
+		return config;
+	}
+	void refresh() {
+		if (runtime_control) {
+			const bool requested = OS::get_singleton()->get_environment("GODOT_NG_REUSE_PAIR_RECORDS") == "1";
+			if (requested != reuse) {
+				reuse = requested;
+				if (trace_mode) {
+					print_line(vformat("PAIR_RECORD_MODE | enabled=%d", int(reuse)));
+				}
+			}
+		}
+	}
+};
+
+struct GodotNGGeometryProxyConfig {
+	real_t margin = 0;
+	bool runtime_control = false;
+	static real_t read_margin() {
+		double value = OS::get_singleton()->get_environment("GODOT_NG_GEOMETRY_PROXY_MARGIN").to_float();
+		return Math::is_finite(value) ? real_t(CLAMP(value, 0.0, 2.0)) : real_t(0);
+	}
+	GodotNGGeometryProxyConfig() {
+		margin = read_margin();
+		runtime_control = OS::get_singleton()->get_environment("GODOT_NG_PROXY_RUNTIME_CONTROL") == "1";
+	}
+	static GodotNGGeometryProxyConfig &get() {
+		static GodotNGGeometryProxyConfig config;
+		return config;
+	}
+	void refresh() {
+		if (runtime_control) {
+			margin = read_margin();
+		}
+	}
+};
+
+struct GodotNGDirtyProfile {
+	struct Row {
+		uint64_t ticks = 0;
+		uint64_t instances_usec = 0;
+		uint64_t resources_usec = 0;
+		uint64_t aabb_usec = 0;
+		uint64_t update_instance_usec = 0;
+		uint64_t bvh_usec = 0;
+		uint64_t pair_usec = 0;
+		uint32_t geometry_bvh_updates = 0;
+		uint32_t geometry_bvh_changes = 0;
+		uint32_t proxy_updates = 0;
+		uint32_t proxy_retained = 0;
+		uint32_t proxy_enabled = 0;
+		uint32_t instances = 0;
+		uint32_t aabb = 0;
+		uint32_t dependencies = 0;
+		uint32_t meshes = 0;
+		uint32_t plain_meshes = 0;
+		uint32_t lights = 0;
+	};
+	String path;
+	LocalVector<Row> rows;
+	Row *current = nullptr;
+	uint64_t dropped = 0;
+	GodotNGDirtyProfile() {
+		path = OS::get_singleton()->get_environment("GODOT_NG_DIRTY_PROFILE_PATH");
+		if (!path.is_empty() && (!path.is_absolute_path() || FileAccess::exists(path))) {
+			WARN_PRINT("Dirty queue profile requires a fresh absolute output path.");
+			path = String();
+		}
+		if (!path.is_empty()) {
+			rows.reserve(8192);
+		}
+	}
+	static GodotNGDirtyProfile &get() {
+		static GodotNGDirtyProfile profile;
+		return profile;
+	}
+	bool active() const {
+		return !path.is_empty() && OS::get_singleton()->get_environment("GODOT_NG_DIRTY_PROFILE_READY") == "1";
+	}
+	void record(const Row &p_row) {
+		if (rows.size() < 8192) {
+			rows.push_back(p_row);
+		} else {
+			dropped++;
+		}
+	}
+	void dump() {
+		if (path.is_empty()) {
+			return;
+		}
+		ERR_FAIL_COND_MSG(FileAccess::exists(path), "Refusing to overwrite an existing dirty queue profile.");
+		Ref<FileAccess> file = FileAccess::open(path, FileAccess::WRITE);
+		ERR_FAIL_COND_MSG(file.is_null(), "Could not write dirty queue profile.");
+		file->store_line("start_ticks_usec,instances_usec,resources_usec,instances,aabb_updates,dependency_updates,meshes,plain_meshes,lights,dropped_events,aabb_usec,update_instance_usec,bvh_usec,pair_usec,geometry_bvh_updates,geometry_bvh_changes,proxy_updates,proxy_retained,proxy_enabled");
+		for (const Row &row : rows) {
+			file->store_line(vformat("%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d", row.ticks, row.instances_usec, row.resources_usec, row.instances, row.aabb, row.dependencies, row.meshes, row.plain_meshes, row.lights, dropped, row.aabb_usec, row.update_instance_usec, row.bvh_usec, row.pair_usec) + vformat(",%d,%d,%d,%d,%d", row.geometry_bvh_updates, row.geometry_bvh_changes, row.proxy_updates, row.proxy_retained, row.proxy_enabled));
+		}
+	}
+};
+} // namespace
 
 /* HALTON SEQUENCE */
 
@@ -1034,7 +1231,12 @@ void RendererSceneCull::instance_set_transform(RID p_instance, const Transform3D
 
 #endif
 	instance->transform = p_transform;
-	_instance_queue_update(instance, true);
+	// Experimental, startup-only: an ordinary mesh's local bounds do not depend
+	// on its world transform. Keep the world/spatial update and every explicit
+	// AABB/dependency invalidation; queueing false never clears an existing true.
+	static const bool reuse_mesh_local_aabb = OS::get_singleton()->get_environment("GODOT_NG_REUSE_MESH_LOCAL_AABB") == "1";
+	const bool refresh_local_aabb = !reuse_mesh_local_aabb || instance->base_type != RSE::INSTANCE_MESH || instance->skeleton.is_valid() || instance->mesh_instance.is_valid();
+	_instance_queue_update(instance, refresh_local_aabb);
 }
 
 void RendererSceneCull::instance_attach_object_instance_id(RID p_instance, ObjectID p_id) {
@@ -1049,6 +1251,7 @@ void RendererSceneCull::instance_set_blend_shape_weight(RID p_instance, int p_sh
 	ERR_FAIL_NULL(instance);
 
 	if (instance->update_item.in_list()) {
+		GodotNGPairRecordConfig::get().refresh();
 		_update_dirty_instance(instance);
 	}
 
@@ -1635,6 +1838,7 @@ void RendererSceneCull::instance_geometry_get_shader_parameter_list(RID p_instan
 }
 
 void RendererSceneCull::_update_instance(Instance *p_instance) const {
+	GodotNGDirtyProfile::Row *dirty_profile_row = GodotNGDirtyProfile::get().current;
 	p_instance->version++;
 
 	// When not using interpolation the transform is used straight.
@@ -1879,12 +2083,24 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 		p_instance->scenario->instance_aabbs.push_back(InstanceBounds(p_instance->transformed_aabb));
 		_update_instance_visibility_dependencies(p_instance);
 	} else {
+		const uint64_t bvh_started = dirty_profile_row ? OS::get_singleton()->get_ticks_usec() : 0;
 		if ((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) {
-			p_instance->scenario->indexers[Scenario::INDEXER_GEOMETRY].update(p_instance->indexer_id, bvh_aabb);
+			const real_t proxy_margin = GodotNGGeometryProxyConfig::get().margin;
+			const bool use_proxy = proxy_margin > 0 && p_instance->base_type == RSE::INSTANCE_MESH && !p_instance->skeleton.is_valid() && !p_instance->mesh_instance.is_valid();
+			const bool changed = use_proxy ? p_instance->scenario->indexers[Scenario::INDEXER_GEOMETRY].update_conservative(p_instance->indexer_id, bvh_aabb, proxy_margin) : p_instance->scenario->indexers[Scenario::INDEXER_GEOMETRY].update(p_instance->indexer_id, bvh_aabb);
+			if (dirty_profile_row) {
+				dirty_profile_row->geometry_bvh_updates++;
+				dirty_profile_row->geometry_bvh_changes += changed;
+				dirty_profile_row->proxy_updates += use_proxy;
+				dirty_profile_row->proxy_retained += use_proxy && !changed;
+			}
 		} else {
 			p_instance->scenario->indexers[Scenario::INDEXER_VOLUMES].update(p_instance->indexer_id, bvh_aabb);
 		}
 		p_instance->scenario->instance_aabbs[p_instance->array_index] = InstanceBounds(p_instance->transformed_aabb);
+		if (dirty_profile_row) {
+			dirty_profile_row->bvh_usec += OS::get_singleton()->get_ticks_usec() - bvh_started;
+		}
 	}
 
 	if (p_instance->visibility_index != -1) {
@@ -1895,6 +2111,9 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 	pair_pass++;
 
 	PairInstances pair;
+	const GodotNGPairRecordConfig &pair_config = GodotNGPairRecordConfig::get();
+	const bool pair_trace = pair_config.trace;
+	pair.reuse_records = pair_config.reuse;
 
 	pair.instance = p_instance;
 	pair.pair_allocator = &pair_allocator;
@@ -1940,7 +2159,42 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 		pair.bvh2 = &p_instance->scenario->indexers[Scenario::INDEXER_VOLUMES];
 	}
 
+	const uint64_t pair_started = dirty_profile_row ? OS::get_singleton()->get_ticks_usec() : 0;
+	const String pair_trace_label = pair_trace ? OS::get_singleton()->get_environment("GODOT_NG_PAIR_RECORD_CAPTURE_LABEL") : String();
+	const String pair_trace_objects = !pair_trace_label.is_empty() ? OS::get_singleton()->get_environment("GODOT_NG_PAIR_RECORD_OBJECTS") : String();
+	if (!pair_trace_label.is_empty() && (pair_trace_objects.is_empty() || pair_trace_objects.contains("," + itos(uint64_t(p_instance->object_id)) + ","))) {
+		pair.trace = memnew(PairRecordTrace);
+	}
 	pair.pair();
+	if (pair.trace) {
+		{
+			String neighbors;
+			for (const SelfList<InstancePair> *entry = p_instance->pairs.first(); entry; entry = entry->next()) {
+				const InstancePair *record = entry->self();
+				const Instance *other = record->a == p_instance ? record->b : record->a;
+				neighbors += (neighbors.is_empty() ? "" : ",") + itos(uint64_t(other->object_id));
+			}
+			print_line(vformat("PAIR_RECORD_ORDER | label=%s | enabled=%d | object=%d | neighbors=%s", pair_trace_label, int(pair.reuse_records), uint64_t(p_instance->object_id), neighbors));
+			String query;
+			for (Instance *other : pair.trace->query) {
+				query += (query.is_empty() ? "" : ",") + itos(uint64_t(other->object_id));
+			}
+			String old;
+			for (Instance *other : pair.trace->old) {
+				old += (old.is_empty() ? "" : ",") + itos(uint64_t(other->object_id));
+			}
+			String callbacks;
+			for (const PairRecordTrace::Event &event : pair.trace->events) {
+				callbacks += (callbacks.is_empty() ? "" : ",") + String(event.paired ? "+" : "-") + itos(uint64_t(event.other->object_id));
+			}
+			print_line(vformat("PAIR_RECORD_CHECK | query=%s | old=%s | callbacks=%s | endpoints_ok=%d | allocated=%d | freed=%d | reused=%d", query, old, callbacks, int(pair.trace->endpoints_match(p_instance)), pair.trace->allocated, pair.trace->freed, pair.trace->reused));
+		}
+		memdelete(pair.trace);
+		pair.trace = nullptr;
+	}
+	if (dirty_profile_row) {
+		dirty_profile_row->pair_usec += OS::get_singleton()->get_ticks_usec() - pair_started;
+	}
 
 	p_instance->prev_transformed_aabb = p_instance->transformed_aabb;
 }
@@ -2805,7 +3059,10 @@ void RendererSceneCull::render_camera(const Ref<RenderSceneBuffers> &p_render_bu
 	RENDER_TIMESTAMP("Update Occlusion Buffer")
 
 	// For now just cull on the first camera
-	RendererSceneOcclusionCull::get_singleton()->buffer_update(p_viewport, camera_data.main_transform, camera_data.main_projection, camera_data.is_orthogonal);
+	{
+		GodotNGCullScope profile("occlusion_buffer", p_viewport);
+		RendererSceneOcclusionCull::get_singleton()->buffer_update(p_viewport, camera_data.main_transform, camera_data.main_projection, camera_data.is_orthogonal);
+	}
 
 	_render_scene(&camera_data, p_render_buffers, environment, camera->attributes, compositor, camera->visible_layers, p_scenario, p_viewport, p_shadow_atlas, RID(), -1, p_screen_mesh_lod_threshold, p_window_output_max_value, true, r_render_info);
 #endif
@@ -3463,6 +3720,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		uint64_t time_from = OS::get_singleton()->get_ticks_usec();
 #endif
 
+		GodotNGCullScope cull_profile("instance_cull", p_viewport);
 		if (cull_to > thread_cull_threshold) {
 			//multiple threads
 			for (InstanceCullResult &thread : scene_cull_result_threads) {
@@ -3480,6 +3738,8 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 			//single threaded
 			_scene_cull(cull_data, scene_cull_result, cull_from, cull_to);
 		}
+
+		cull_profile.finish();
 
 #ifdef DEBUG_CULL_TIME
 		static float time_avg = 0;
@@ -4179,8 +4439,13 @@ void RendererSceneCull::render_particle_colliders() {
 }
 
 void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
+	GodotNGDirtyProfile::Row *profile_row = GodotNGDirtyProfile::get().current;
 	if (p_instance->update_aabb) {
+		const uint64_t aabb_started = profile_row ? OS::get_singleton()->get_ticks_usec() : 0;
 		_update_instance_aabb(p_instance);
+		if (profile_row) {
+			profile_row->aabb_usec += OS::get_singleton()->get_ticks_usec() - aabb_started;
+		}
 	}
 
 	if (p_instance->update_dependencies) {
@@ -4375,7 +4640,11 @@ void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
 
 	_instance_update_list.remove(&p_instance->update_item);
 
+	const uint64_t instance_started = profile_row ? OS::get_singleton()->get_ticks_usec() : 0;
 	_update_instance(p_instance);
+	if (profile_row) {
+		profile_row->update_instance_usec += OS::get_singleton()->get_ticks_usec() - instance_started;
+	}
 
 	p_instance->teleported = false;
 	p_instance->update_aabb = false;
@@ -4383,12 +4652,38 @@ void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
 }
 
 void RendererSceneCull::update_dirty_instances() const {
-	while (_instance_update_list.first()) {
-		_update_dirty_instance(_instance_update_list.first()->self());
+	GodotNGPairRecordConfig::get().refresh();
+	GodotNGGeometryProxyConfig::get().refresh();
+	GodotNGDirtyProfile &profile = GodotNGDirtyProfile::get();
+	if (unlikely(profile.active())) {
+		GodotNGDirtyProfile::Row row;
+		GodotNGDirtyProfile::Row *previous_row = profile.current;
+		profile.current = &row;
+		row.proxy_enabled = GodotNGGeometryProxyConfig::get().margin > 0;
+		row.ticks = OS::get_singleton()->get_ticks_usec();
+		while (_instance_update_list.first()) {
+			Instance *instance = _instance_update_list.first()->self();
+			row.instances++;
+			row.aabb += instance->update_aabb;
+			row.dependencies += instance->update_dependencies;
+			row.meshes += instance->base_type == RSE::INSTANCE_MESH;
+			row.plain_meshes += instance->base_type == RSE::INSTANCE_MESH && !instance->skeleton.is_valid() && !instance->mesh_instance.is_valid();
+			row.lights += instance->base_type == RSE::INSTANCE_LIGHT;
+			_update_dirty_instance(instance);
+		}
+		const uint64_t resources_start = OS::get_singleton()->get_ticks_usec();
+		row.instances_usec = resources_start - row.ticks;
+		RSG::utilities->update_dirty_resources();
+		row.resources_usec = OS::get_singleton()->get_ticks_usec() - resources_start;
+		profile.current = previous_row;
+		profile.record(row);
+	} else {
+		while (_instance_update_list.first()) {
+			_update_dirty_instance(_instance_update_list.first()->self());
+		}
+		// Update dirty resources after dirty instances as instance updates may affect resources.
+		RSG::utilities->update_dirty_resources();
 	}
-
-	// Update dirty resources after dirty instances as instance updates may affect resources.
-	RSG::utilities->update_dirty_resources();
 }
 
 void RendererSceneCull::update() {
@@ -4555,6 +4850,8 @@ RendererSceneCull::RendererSceneCull() {
 }
 
 RendererSceneCull::~RendererSceneCull() {
+	GodotNGCullProfile::get().dump();
+	GodotNGDirtyProfile::get().dump();
 	instance_cull_result.reset();
 	instance_shadow_cull_result.reset();
 

@@ -288,6 +288,8 @@ private:
 
 		RSE::PrimitiveType primitive = RSE::PRIMITIVE_MAX;
 		uint32_t flags = 0;
+		// Stable across render-list membership changes, including occlusion.
+		uint64_t alpha_sort_id = 0;
 		uint32_t surface_index = 0;
 		uint32_t lod_index = 0;
 		uint32_t index_count = 0;
@@ -393,6 +395,8 @@ private:
 		INSTANCE_DATA_FLAG_MULTIMESH_FORMAT_2D = 1 << 13,
 		INSTANCE_DATA_FLAG_MULTIMESH_HAS_COLOR = 1 << 14,
 		INSTANCE_DATA_FLAG_MULTIMESH_HAS_CUSTOM_DATA = 1 << 15,
+		// Diagnostic-only whitelist: instance matrices already contain full world transforms.
+		INSTANCE_DATA_FLAG_WORLD_MATRIX_CONTROL = 1 << 16,
 	};
 
 	static void _geometry_instance_dependency_changed(Dependency::DependencyChangedNotification p_notification, DependencyTracker *p_tracker);
@@ -403,6 +407,7 @@ private:
 	// Use PagedAllocator instead of RID to maximize performance
 	PagedAllocator<GeometryInstanceGLES3> geometry_instance_alloc;
 	PagedAllocator<GeometryInstanceSurface> geometry_instance_surface_alloc;
+	uint64_t next_alpha_sort_id = 0;
 
 	void _geometry_instance_add_surface_with_material(GeometryInstanceGLES3 *ginstance, uint32_t p_surface, GLES3::SceneMaterialData *p_material, uint32_t p_material_id, uint32_t p_shader_id, RID p_mesh);
 	void _geometry_instance_add_surface_with_material_chain(GeometryInstanceGLES3 *ginstance, uint32_t p_surface, GLES3::SceneMaterialData *p_material, RID p_mat_src, RID p_mesh);
@@ -736,7 +741,15 @@ private:
 
 		struct SortByReverseDepthAndPriority {
 			_FORCE_INLINE_ bool operator()(const GeometryInstanceSurface *A, const GeometryInstanceSurface *B) const {
-				return (A->sort.priority == B->sort.priority) ? (A->owner->depth > B->owner->depth) : (A->sort.priority < B->sort.priority);
+				if (A->sort.priority != B->sort.priority) {
+					return A->sort.priority < B->sort.priority;
+				}
+				if (A->owner->depth != B->owner->depth) {
+					return A->owner->depth > B->owner->depth;
+				}
+				// An unstable sort may otherwise reverse glass layers when an
+				// unrelated surface enters or leaves the render list.
+				return A->alpha_sort_id < B->alpha_sort_id;
 			}
 		};
 

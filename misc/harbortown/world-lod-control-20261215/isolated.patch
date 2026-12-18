@@ -1,0 +1,54 @@
+--- a/drivers/gles3/storage/mesh_storage.h
++++ b/drivers/gles3/storage/mesh_storage.h
+@@ -412,6 +412,16 @@
+ 		}
+ 	}
+ 
++	// Explicit diagnostic-only LOD selection reuses the original native index buffer.
++	_FORCE_INLINE_ bool mesh_surface_get_control_lod(void *p_surface, uint32_t p_lod, uint32_t &r_index_count) const {
++		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
++		if (!s || p_lod > s->lod_count) {
++			return false;
++		}
++		r_index_count = p_lod == 0 ? s->index_count : s->lods[p_lod - 1].index_count;
++		return true;
++	}
++
+ 	_FORCE_INLINE_ GLuint mesh_surface_get_index_buffer(void *p_surface, uint32_t p_lod) const {
+ 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
+ 
+--- a/drivers/gles3/rasterizer_scene_gles3.cpp
++++ b/drivers/gles3/rasterizer_scene_gles3.cpp
+@@ -1344,6 +1344,17 @@
+ 	static const bool world_matrix_control_enabled = OS::get_singleton()->get_environment("GODOT_NG_WORLD_MATRIX_CONTROL") == "1";
+ 	const String world_matrix_control_rids = world_matrix_control_enabled ? OS::get_singleton()->get_environment("GODOT_NG_WORLD_MATRIX_CONTROL_RIDS") : String();
+ 	static HashSet<uint64_t> world_matrix_control_reported;
++	HashMap<uint64_t, uint32_t> world_control_lods;
++	if (world_matrix_control_enabled) {
++		const String control_lods = OS::get_singleton()->get_environment("GODOT_NG_WORLD_MATRIX_CONTROL_LODS");
++		for (const String &entry : control_lods.split(",", false)) {
++			const PackedStringArray pair = entry.split(":", false);
++			if (pair.size() == 2 && pair[0].is_valid_int() && pair[1].is_valid_int() && pair[1].to_int() >= 0) {
++				world_control_lods.insert(pair[0].to_int(), pair[1].to_int());
++			}
++		}
++	}
++
+ 	//fill list
+ 
+ 	for (int i = 0; i < (int)p_render_data->instances->size(); i++) {
+@@ -1504,6 +1515,14 @@
+ 			if (p_render_data->screen_mesh_lod_threshold > 0.0 && mesh_storage->mesh_surface_has_lod(surf->surface)) {
+ 				uint32_t indices = 0;
+ 				surf->lod_index = mesh_storage->mesh_surface_get_lod(surf->surface, inst->lod_model_scale * inst->lod_bias, lod_distance * p_render_data->lod_distance_multiplier, p_render_data->screen_mesh_lod_threshold, indices);
++				if ((flags & INSTANCE_DATA_FLAG_WORLD_MATRIX_CONTROL) && world_control_lods.has(inst->data->base.get_id())) {
++					const uint32_t control_lod = world_control_lods[inst->data->base.get_id()];
++					if (mesh_storage->mesh_surface_get_control_lod(surf->surface, control_lod, indices)) {
++						surf->lod_index = control_lod;
++					} else {
++						ERR_PRINT("Invalid explicit world-matrix diagnostic LOD.");
++					}
++				}
+ 				surf->index_count = indices;
+ 
+ 				if (p_render_data->render_info) {

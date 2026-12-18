@@ -888,7 +888,9 @@ else:
         elif methods.using_emcc(env):
             # Emscripten can use separate -s for build options, so pass the alias directly to the linker.
             env.AppendUnique(LINKFLAGS=["-Wl,-s"])
-        else:
+        elif os.getenv("GODOT_NG_KEEP_FUNCTION_SYMBOLS") != "1":
+            # Local profiling can retain function names without recompiling
+            # every object with source-level debug information.
             env.AppendUnique(LINKFLAGS=["-s"])
 
     # Linker needs optimization flags too, at least for Emscripten.

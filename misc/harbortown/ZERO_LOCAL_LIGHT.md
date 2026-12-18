@@ -1,0 +1,13 @@
+# Experimental exact-zero local-light fragment path
+
+AI-assisted implementation in the yeager fork. Default OFF. No official Godot submission, installed editor/template change or release.
+
+Set `GODOT_NG_SKIP_ZERO_LOCAL_LIGHT=1` before process startup to define `NG_SKIP_ZERO_LOCAL_LIGHT` for GLES3 scene shaders. Fragment omni range attenuation and spot range/cone attenuation return only for an exactly zero value, before size/BRDF work. No epsilon, light/geometry selection, capacity, bounds, draw ordering or per-frame environment polling changes. Custom LIGHT_CODE_USED and USE_SHADOW_TO_OPACITY variants are excluded; vertex/directional/area code is unchanged. Shadow multiplication later in the function is not itself a skip criterion.
+
+Local editor build: `eca1e8148d08b7840279466ee80c694eb02100371143b098dd92c542c47d6049`. Saved pre-change editor: `d5c33736245d85021fe04aee5aef6080bab90c45a1ac65e721519541a5cd38a9`. The commit label alone does not distinguish dirty local builds. Existing unrelated experiments are retained, and this delta is archived against exact pre-turn file preimages. Revert only that isolated delta, never whole dirty renderer/shader files.
+
+Local AMD/OpenGL correctness evidence in the game checkout `docs/test-reviews/zero-local-light-20261216/`: corrected 30-case material/light matrix with 60 raw image comparisons; custom LIGHT positive control outside radius with two exact comparisons; actual shadow-opacity floor response (1294 changed pixels outside opaque caster bounds) with two exact flag comparisons; three real saloon seats day/night with six exact comparisons and matching camera/workloads. Total70exact. Initial uninformative transparency setup and failed test parsing are excluded, described in the review. Native mode marker is checked, and no inherited experiment flags were set.
+
+Game tools: zero_local_light_probe.gd (isolated project; optional --custom-sensitivity / --shadow-sensitivity), zero_local_light_city_gate.gd (--fixed-foliage-clock), audit_zero_local_light.py CACHE --city. Reuse compare_frozen_captures.py; do not lower image tolerance. The city fixture is deterministic actual assets held before simulation, not normal driving or whole-game acceptance.
+
+Balanced OFF/ON/ON/OFF timing passes 6144 focus-asserted samples / 24 blocks / 18 exact images. Five of six views reverse effect sign and OFF drift is +1.643–6.2845ms: no stable general speedup. Default activation rejected; retain OFF, no unchanged timing retry. Startup/moving/exterior and remaining platform/material/renderer gates remain unverified. Branch divergence or compiler costs can erase savings. Current installed game remains pinned to a1e61e917.

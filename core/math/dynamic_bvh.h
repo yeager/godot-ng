@@ -185,6 +185,8 @@ private:
 
 	struct Node {
 		Volume volume;
+		// Optional legacy leaf bounds; expanded proxies are filtered before callbacks.
+		Volume *query_volume = nullptr;
 		Node *parent = nullptr;
 		union {
 			Node *children[2];
@@ -299,6 +301,7 @@ public:
 	void optimize_incremental(int p_passes);
 	ID insert(const AABB &p_box, void *p_userdata);
 	bool update(const ID &p_id, const AABB &p_box);
+	bool update_conservative(const ID &p_id, const AABB &p_box, real_t p_margin);
 	void remove(const ID &p_id);
 	void get_elements(List<ID> *r_elements);
 
@@ -361,6 +364,9 @@ void DynamicBVH::aabb_query(const AABB &p_box, QueryResult &r_result) {
 				stack[depth++] = n->children[0];
 				stack[depth++] = n->children[1];
 			} else {
+				if (n->query_volume && !n->query_volume->intersects(volume)) {
+					continue;
+				}
 				if (r_result(n->data)) {
 					return;
 				}
@@ -414,6 +420,9 @@ void DynamicBVH::convex_query(const Plane *p_planes, int p_plane_count, const Ve
 				stack[depth++] = n->children[0];
 				stack[depth++] = n->children[1];
 			} else {
+				if (n->query_volume && (!n->query_volume->intersects(volume) || !n->query_volume->intersects_convex(p_planes, p_plane_count, p_points, p_point_count))) {
+					continue;
+				}
 				if (r_result(n->data)) {
 					return;
 				}
@@ -473,6 +482,13 @@ void DynamicBVH::ray_query(const Vector3 &p_from, const Vector3 &p_to, QueryResu
 				stack[depth++] = node->children[0];
 				stack[depth++] = node->children[1];
 			} else {
+				if (node->query_volume) {
+					bounds[0] = node->query_volume->min;
+					bounds[1] = node->query_volume->max;
+					if (!_ray_aabb(p_from, inv_dir, signs, bounds, tmin, lambda_min, lambda_max)) {
+						continue;
+					}
+				}
 				if (r_result(node->data)) {
 					return;
 				}
