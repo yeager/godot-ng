@@ -3050,20 +3050,17 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 						geom->geometry_instance->clear_light_instances();
 						if ((max_lights_per_mesh > 0) && (max_lights_total > 0)) {
 							// For the top N lights, track the score and the index into the internal light storage array.
-							uint32_t total_omni_count = 0, total_spot_count = 0, total_area_count = 0;
 							bool omni_needs_heap = true, spot_needs_heap = true, area_needs_heap = true;
 							uint32_t omni_count = 0, spot_count = 0, area_count = 0;
 							omni_score_idx.clear();
 							spot_score_idx.clear();
 							area_score_idx.clear();
 							SortArray<Pair<float, uint32_t>> heapify; // SortArray has heap functions, but no local storage.
-							// Iterate over the lights (possibly > max_renderable_lights), keeping the closest to the mesh center.
+							// Rank every paired light before applying the per-mesh budget.
 							Vector3 mesh_center = idata.instance->transformed_aabb.get_center();
 							for (const Instance *E : geom->lights) {
 								RSE::LightType light_type = RSG::light_storage->light_get_type(E->base);
-								if (((RSE::LIGHT_OMNI == light_type) && (total_omni_count++ < max_lights_total)) ||
-										((RSE::LIGHT_SPOT == light_type) && (total_spot_count++ < max_lights_total)) ||
-										((RSE::LIGHT_AREA == light_type) && (total_area_count++ < max_lights_total))) {
+								if (light_type == RSE::LIGHT_OMNI || light_type == RSE::LIGHT_SPOT || light_type == RSE::LIGHT_AREA) {
 									// Perform culling.
 									if (!(RSG::light_storage->light_get_cull_mask(E->base) & idata.layer_mask)) {
 										continue;

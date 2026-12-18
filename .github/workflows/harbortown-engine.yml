@@ -79,6 +79,7 @@ jobs:
           set -o pipefail
           timeout 60s bin/godot.linuxbsd.editor.x86_64 --audio-driver Dummy --headless --editor --path misc/harbortown --import 2>&1 | tee import.log
           timeout 60s xvfb-run -a bin/godot.linuxbsd.editor.x86_64 --audio-driver Dummy --path misc/harbortown --script res://occlusion_far_plane_probe.gd -- --expect-fixed 2>&1 | tee probe.log
+          timeout 60s xvfb-run -a bin/godot.linuxbsd.editor.x86_64 --audio-driver Dummy --path misc/harbortown --script res://sky_release_probe.gd 2>&1 | tee sky.log
           python3 -m unittest discover -s misc/harbortown -p test_dlss_sdk.py
           python3 -m unittest discover -s misc/harbortown -p test_windows_runtime.py
           timeout 90s xvfb-run -a bin/godot.linuxbsd.editor.x86_64 --audio-driver Dummy --rendering-method forward_plus --rendering-driver vulkan --path misc/harbortown --script res://vrs_palette_probe.gd -- --require-capabilities 2>&1 | tee vrs-palette.log
@@ -91,7 +92,8 @@ jobs:
             timeout 240s xvfb-run -a bin/godot.linuxbsd.editor.x86_64 --audio-driver Dummy --rendering-method forward_plus --rendering-driver vulkan --path misc/harbortown --script res://index_capacity_probe.gd 2>&1 | tee index-capacity.log
             grep -Fx "RD index capacity/reuse probe passed" index-capacity.log
           fi
-          if grep -E "^ERROR:|^SCRIPT ERROR:" import.log probe.log dlss-gl.log dlss-vulkan.log index-capacity.log; then exit 1; fi
+          if grep -E "^ERROR:|^SCRIPT ERROR:" import.log probe.log sky.log dlss-gl.log dlss-vulkan.log index-capacity.log; then exit 1; fi
+          grep -Fx "Sky release probe passed" sky.log
           test "$(grep -c 'Occlusion far-plane projection' probe.log)" = 2
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: ${{ !cancelled() && steps.native.outcome == 'success' }}

@@ -1,0 +1,59 @@
+--- a/servers/rendering/renderer_scene_cull.cpp
++++ b/servers/rendering/renderer_scene_cull.cpp
+@@ -29,6 +29,8 @@
+ /**************************************************************************/
+ 
+ #include "renderer_scene_cull.h"
++
++#include "core/os/os.h"
+ 
+ #include "core/config/engine.h"
+ #include "core/config/project_settings.h"
+@@ -4383,12 +4385,43 @@
+ }
+ 
+ void RendererSceneCull::update_dirty_instances() const {
++	static const bool probe = OS::get_singleton()->has_environment("HARBORTOWN_SCENE_UPDATE_PROBE");
++	static thread_local uint64_t window_start = 0;
++	static thread_local uint64_t instances = 0;
++	static thread_local uint64_t bounds = 0;
++	static thread_local uint64_t hidden_instances = 0;
++	static thread_local uint64_t zero_layer_instances = 0;
++	static thread_local uint64_t dependencies = 0;
++	static thread_local uint64_t instance_usec = 0;
++	static thread_local uint64_t resource_usec = 0;
++	uint64_t start = probe ? OS::get_singleton()->get_ticks_usec() : 0;
+ 	while (_instance_update_list.first()) {
+-		_update_dirty_instance(_instance_update_list.first()->self());
+-	}
+-
+-	// Update dirty resources after dirty instances as instance updates may affect resources.
++		Instance *instance = _instance_update_list.first()->self();
++		if (probe) {
++			instances++;
++			hidden_instances += !instance->visible;
++			zero_layer_instances += instance->layer_mask == 0;
++			bounds += instance->update_aabb;
++			dependencies += instance->update_dependencies;
++		}
++		_update_dirty_instance(instance);
++	}
++	uint64_t resource_start = probe ? OS::get_singleton()->get_ticks_usec() : 0;
+ 	RSG::utilities->update_dirty_resources();
++	if (probe) {
++		uint64_t now = OS::get_singleton()->get_ticks_usec();
++		instance_usec += resource_start - start;
++		resource_usec += now - resource_start;
++		if (window_start == 0) {
++			window_start = start;
++		}
++		if (now - window_start >= 1000000) {
++			print_line(vformat("Harbortown scene update | instances %d | bounds %d | dependencies %d | instance_us %d | resource_us %d | window_us %d | hidden %d | zero_layers %d",
++					instances, bounds, dependencies, instance_usec, resource_usec, now - window_start, hidden_instances, zero_layer_instances));
++			window_start = now;
++			instances = bounds = dependencies = instance_usec = resource_usec = hidden_instances = zero_layer_instances = 0;
++		}
++	}
+ }
+ 
+ void RendererSceneCull::update() {

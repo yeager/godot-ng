@@ -33,6 +33,7 @@
 #ifdef GLES3_ENABLED
 
 #include "core/math/projection.h"
+#include "core/os/os.h"
 #include "core/templates/paged_allocator.h"
 #include "core/templates/rid_owner.h"
 #include "core/templates/self_list.h"
@@ -312,6 +313,7 @@ private:
 
 	class GeometryInstanceGLES3 : public RenderGeometryInstanceBase {
 	public:
+		uint64_t stable_sort_id = 0;
 		//used during rendering
 		bool store_transform_cache = true;
 
@@ -402,6 +404,7 @@ private:
 
 	// Use PagedAllocator instead of RID to maximize performance
 	PagedAllocator<GeometryInstanceGLES3> geometry_instance_alloc;
+	uint64_t next_geometry_sort_id = 1;
 	PagedAllocator<GeometryInstanceSurface> geometry_instance_surface_alloc;
 
 	void _geometry_instance_add_surface_with_material(GeometryInstanceGLES3 *ginstance, uint32_t p_surface, GLES3::SceneMaterialData *p_material, uint32_t p_material_id, uint32_t p_shader_id, RID p_mesh);
@@ -735,14 +738,23 @@ private:
 		}
 
 		struct SortByReverseDepthAndPriority {
+			bool stable_ties = false;
 			_FORCE_INLINE_ bool operator()(const GeometryInstanceSurface *A, const GeometryInstanceSurface *B) const {
-				return (A->sort.priority == B->sort.priority) ? (A->owner->depth > B->owner->depth) : (A->sort.priority < B->sort.priority);
+				if (A->sort.priority != B->sort.priority) { return A->sort.priority < B->sort.priority; }
+				if (A->owner->depth != B->owner->depth) { return A->owner->depth > B->owner->depth; }
+				if (!stable_ties) { return false; }
+				if (A->sort.sort_key2 != B->sort.sort_key2) { return A->sort.sort_key2 < B->sort.sort_key2; }
+				if (A->sort.sort_key1 != B->sort.sort_key1) { return A->sort.sort_key1 < B->sort.sort_key1; }
+				if (A->owner->stable_sort_id != B->owner->stable_sort_id) { return A->owner->stable_sort_id < B->owner->stable_sort_id; }
+				return A->surface_index < B->surface_index;
 			}
 		};
 
 		void sort_by_reverse_depth_and_priority() { //used for alpha
 
 			SortArray<GeometryInstanceSurface *, SortByReverseDepthAndPriority> sorter;
+			static const bool stable_alpha = OS::get_singleton()->get_environment("HARBORTOWN_ALPHA_STABLE_TIES") == "1";
+			sorter.compare.stable_ties = stable_alpha;
 			sorter.sort(elements.ptr(), elements.size());
 		}
 

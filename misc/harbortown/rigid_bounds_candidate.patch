@@ -1,0 +1,15 @@
+--- a/servers/rendering/renderer_scene_cull.cpp
++++ b/servers/rendering/renderer_scene_cull.cpp
+@@ -1036,7 +1036,11 @@
+ 
+ #endif
+ 	instance->transform = p_transform;
+-	_instance_queue_update(instance, true);
++	static const bool reuse_rigid_bounds = OS::get_singleton()->has_environment("HARBORTOWN_REUSE_RIGID_BOUNDS");
++	// Resource, margin, custom-bound and skeleton changes still invalidate local bounds.
++	// A rigid mesh transform only changes world bounds, updated by _update_instance.
++	const bool rigid_mesh = instance->base_type == RSE::INSTANCE_MESH && !instance->skeleton.is_valid() && !instance->mesh_instance.is_valid();
++	_instance_queue_update(instance, !(reuse_rigid_bounds && rigid_mesh));
+ }
+ 
+ void RendererSceneCull::instance_attach_object_instance_id(RID p_instance, ObjectID p_id) {

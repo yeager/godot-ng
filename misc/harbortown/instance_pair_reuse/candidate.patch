@@ -1,0 +1,180 @@
+--- a/servers/rendering/renderer_scene_cull.h
++++ b/servers/rendering/renderer_scene_cull.h
+@@ -824,6 +824,11 @@
+ 		Instance *instance = nullptr;
+ 		PagedAllocator<InstancePair> *pair_allocator = nullptr;
+ 		SelfList<InstancePair>::List pairs_found;
++		bool reuse_pairs = false;
++		LocalVector<Instance *> *candidates = nullptr;
++		uint32_t created_count = 0;
++		uint32_t removed_count = 0;
++		uint32_t retained_count = 0;
+ 		DynamicBVH *bvh = nullptr;
+ 		DynamicBVH *bvh2 = nullptr; //some may need to cull in two
+ 		uint32_t pair_mask;
+@@ -835,6 +840,11 @@
+ 			if (instance != p_instance && instance->transformed_aabb.intersects(p_instance->transformed_aabb) && (pair_mask & (1 << p_instance->base_type))) {
+ 				//test is more coarse in indexer
+ 				p_instance->pair_check = pair_pass;
++				if (reuse_pairs) {
++					candidates->push_back(p_instance);
++					return false;
++				}
++				created_count++;
+ 				InstancePair *pair = pair_allocator->alloc();
+ 				pair->a = instance;
+ 				pair->b = p_instance;
+@@ -844,11 +854,42 @@
+ 		}
+ 
+ 		void pair() {
++			if (reuse_pairs) { candidates->clear(); }
+ 			if (bvh) {
+ 				bvh->aabb_query(instance->transformed_aabb, *this);
+ 			}
+ 			if (bvh2) {
+ 				bvh2->aabb_query(instance->transformed_aabb, *this);
++			}
++			if (reuse_pairs) {
++				SelfList<InstancePair> *element = instance->pairs.first();
++				while (element) {
++					SelfList<InstancePair> *next = element->next();
++					InstancePair *pair = element->self();
++					Instance *other = instance == pair->a ? pair->b : pair->a;
++					if (other->pair_check != pair_pass) {
++						_instance_unpair(instance, other);
++						pair_allocator->free(pair);
++						removed_count++;
++					} else {
++						other->pair_check = 0;
++						retained_count++;
++					}
++					element = next;
++				}
++				for (Instance *other : *candidates) {
++					if (other->pair_check != pair_pass) { continue; }
++					InstancePair *pair = pair_allocator->alloc();
++					pair->a = instance;
++					pair->b = other;
++					_instance_pair(instance, other);
++					pair->a->pairs.add(&pair->list_a);
++					pair->b->pairs.add(&pair->list_b);
++					created_count++;
++					other->pair_check = 0;
++				}
++				candidates->clear();
++				return;
+ 			}
+ 			while (instance->pairs.first()) {
+ 				InstancePair *pair = instance->pairs.first()->self();
+@@ -862,6 +903,7 @@
+ 				}
+ 
+ 				pair_allocator->free(pair);
++				removed_count++;
+ 			}
+ 			while (pairs_found.first()) {
+ 				InstancePair *pair = pairs_found.first()->self();
+--- a/servers/rendering/renderer_scene_cull.cpp
++++ b/servers/rendering/renderer_scene_cull.cpp
+@@ -35,6 +35,7 @@
+ #include "core/math/geometry_3d.h"
+ #include "core/object/callable_mp.h"
+ #include "core/object/worker_thread_pool.h"
++#include "core/os/os.h"
+ #include "servers/rendering/rendering_light_culler.h"
+ #include "servers/rendering/rendering_server.h"
+ #include "servers/rendering/rendering_server_default.h"
+@@ -1940,7 +1941,24 @@
+ 		pair.bvh2 = &p_instance->scenario->indexers[Scenario::INDEXER_VOLUMES];
+ 	}
+ 
++	static const bool ht_reuse = OS::get_singleton()->get_environment("HARBORTOWN_REUSE_INSTANCE_PAIRS") == "1";
++	static const bool ht_pair_profile = OS::get_singleton()->get_environment("HARBORTOWN_SCENE_CPU_PROBE") == "1";
++	thread_local LocalVector<Instance *> ht_pair_candidates;
++	pair.reuse_pairs = ht_reuse;
++	pair.candidates = &ht_pair_candidates;
+ 	pair.pair();
++	if (ht_pair_profile) {
++		static uint64_t ht_frame = 0, ht_created = 0, ht_removed = 0, ht_retained = 0;
++		uint64_t current_frame = RSG::rasterizer->get_frame_number();
++		if (ht_frame != current_frame) {
++			print_line("HT_PAIRS," + itos(ht_frame) + "," + itos(ht_created) + "," + itos(ht_removed) + "," + itos(ht_retained));
++			ht_frame = current_frame;
++			ht_created = ht_removed = ht_retained = 0;
++		}
++		ht_created += pair.created_count;
++		ht_removed += pair.removed_count;
++		ht_retained += pair.retained_count;
++	}
+ 
+ 	p_instance->prev_transformed_aabb = p_instance->transformed_aabb;
+ }
+@@ -4383,15 +4401,31 @@
+ }
+ 
+ void RendererSceneCull::update_dirty_instances() const {
++	static const bool ht_profile = OS::get_singleton()->get_environment("HARBORTOWN_SCENE_CPU_PROBE") == "1";
++	uint64_t ht_start = ht_profile ? OS::get_singleton()->get_ticks_usec() : 0;
++	uint64_t ht_count = 0, ht_aabb = 0, ht_dependencies = 0;
+ 	while (_instance_update_list.first()) {
++		if (ht_profile) {
++			const Instance *instance = _instance_update_list.first()->self();
++			ht_count++;
++			ht_aabb += instance->update_aabb;
++			ht_dependencies += instance->update_dependencies;
++		}
+ 		_update_dirty_instance(_instance_update_list.first()->self());
+ 	}
+ 
++	uint64_t ht_loop_done = ht_profile ? OS::get_singleton()->get_ticks_usec() : 0;
+ 	// Update dirty resources after dirty instances as instance updates may affect resources.
+ 	RSG::utilities->update_dirty_resources();
++	if (ht_profile) {
++		uint64_t ht_end = OS::get_singleton()->get_ticks_usec();
++		print_line("HT_DIRTY," + itos(RSG::rasterizer->get_frame_number()) + "," + itos(ht_count) + "," + itos(ht_aabb) + "," + itos(ht_dependencies) + "," + itos(ht_loop_done - ht_start) + "," + itos(ht_end - ht_loop_done));
++	}
+ }
+ 
+ void RendererSceneCull::update() {
++	static const bool ht_profile = OS::get_singleton()->get_environment("HARBORTOWN_SCENE_CPU_PROBE") == "1";
++	uint64_t ht_start = ht_profile ? OS::get_singleton()->get_ticks_usec() : 0;
+ 	//optimize bvhs
+ 
+ 	uint32_t rid_count = scenario_owner.get_rid_count();
+@@ -4402,9 +4436,16 @@
+ 		s->indexers[Scenario::INDEXER_GEOMETRY].optimize_incremental(indexer_update_iterations);
+ 		s->indexers[Scenario::INDEXER_VOLUMES].optimize_incremental(indexer_update_iterations);
+ 	}
++	uint64_t ht_bvh_done = ht_profile ? OS::get_singleton()->get_ticks_usec() : 0;
+ 	scene_render->update();
++	uint64_t ht_renderer_done = ht_profile ? OS::get_singleton()->get_ticks_usec() : 0;
+ 	update_dirty_instances();
++	uint64_t ht_dirty_done = ht_profile ? OS::get_singleton()->get_ticks_usec() : 0;
+ 	render_particle_colliders();
++	if (ht_profile) {
++		uint64_t ht_end = OS::get_singleton()->get_ticks_usec();
++		print_line("HT_SCENE," + itos(RSG::rasterizer->get_frame_number()) + "," + itos(ht_bvh_done - ht_start) + "," + itos(ht_renderer_done - ht_bvh_done) + "," + itos(ht_dirty_done - ht_renderer_done) + "," + itos(ht_end - ht_dirty_done));
++	}
+ }
+ 
+ bool RendererSceneCull::free(RID p_rid) {
+--- a/servers/rendering/rendering_server_default.cpp
++++ b/servers/rendering/rendering_server_default.cpp
+@@ -95,10 +95,16 @@
+ 
+ 	GodotProfileZoneGrouped(_profile_zone, "scene->update");
+ 	RSG::scene->update(); //update scenes stuff before updating instances
++	static const bool ht_profile = OS::get_singleton()->get_environment("HARBORTOWN_SCENE_CPU_PROBE") == "1";
++	uint64_t ht_scene_done = ht_profile ? OS::get_singleton()->get_ticks_usec() : 0;
+ 	GodotProfileZoneGrouped(_profile_zone, "canvas->update");
+ 	RSG::canvas->update();
+ 
+ 	frame_setup_time = double(OS::get_singleton()->get_ticks_usec() - time_usec) / 1000.0;
++	if (ht_profile) {
++		uint64_t ht_end = OS::get_singleton()->get_ticks_usec();
++		print_line("HT_SETUP," + itos(RSG::rasterizer->get_frame_number()) + "," + itos(ht_scene_done - time_usec) + "," + itos(ht_end - ht_scene_done));
++	}
+ 
+ 	GodotProfileZoneGrouped(_profile_zone, "particles_storage->update_particles");
+ 	RSG::particles_storage->update_particles(); //need to be done after instances are updated (colliders and particle transforms), and colliders are rendered

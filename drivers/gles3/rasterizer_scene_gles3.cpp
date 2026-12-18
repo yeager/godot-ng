@@ -59,6 +59,7 @@ RenderGeometryInstance *RasterizerSceneGLES3::geometry_instance_create(RID p_bas
 	ERR_FAIL_COND_V(!((1 << type) & RSE::INSTANCE_GEOMETRY_MASK), nullptr);
 
 	GeometryInstanceGLES3 *ginstance = geometry_instance_alloc.alloc();
+	ginstance->stable_sort_id = next_geometry_sort_id++;
 	ginstance->data = memnew(GeometryInstanceGLES3::Data);
 
 	ginstance->data->base = p_base;
@@ -1766,6 +1767,46 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 
 	int num_lights = lights.size();
 
+	// Keep the nearest lights within the existing UBO budget instead of keeping
+	// the first lights returned by scene culling. Equal distances use stable RIDs.
+	using LightSort = InstanceSort<GLES3::LightInstance>;
+	struct LightSortLess {
+		bool operator()(const LightSort &p_a, const LightSort &p_b) const {
+			return p_a.depth == p_b.depth ? p_a.instance->self < p_b.instance->self : p_a.depth < p_b.depth;
+		}
+	};
+	SortArray<LightSort, LightSortLess> light_sorter;
+	bool omni_heap_ready = false;
+	bool spot_heap_ready = false;
+	bool area_heap_ready = false;
+	const uint32_t light_limit = config->max_renderable_lights;
+	auto collect_light = [&](LightSort *p_array, uint32_t &r_count, bool &r_heap_ready, real_t p_distance, GLES3::LightInstance *p_light) {
+		p_light->last_pass = 0;
+		if (light_limit == 0) {
+			return false;
+		}
+		LightSort candidate;
+		candidate.depth = p_distance;
+		candidate.instance = p_light;
+		if (r_count < light_limit) {
+			p_array[r_count++] = candidate;
+			return true;
+		}
+		if (!r_heap_ready) {
+			light_sorter.make_heap(0, r_count, p_array);
+			r_heap_ready = true;
+		}
+		if (!LightSortLess()(candidate, p_array[0])) {
+			return false;
+		}
+		// An evicted light must not retain this frame's uniform-buffer index.
+		p_array[0].instance->last_pass = 0;
+		light_sorter.pop_heap(0, r_count, p_array);
+		p_array[r_count - 1] = candidate;
+		light_sorter.push_heap(0, r_count - 1, 0, candidate, p_array);
+		return true;
+	};
+
 	for (int i = 0; i < num_lights; i++) {
 		GLES3::LightInstance *li = GLES3::LightStorage::get_singleton()->get_light_instance(lights[i]);
 		if (!li) {
@@ -1876,10 +1917,6 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 				r_directional_light_count++;
 			} break;
 			case RSE::LIGHT_OMNI: {
-				if (r_omni_light_count >= (uint32_t)config->max_renderable_lights) {
-					continue;
-				}
-
 				const real_t distance = p_render_data->cam_transform.origin.distance_to(li->transform.origin);
 
 				if (light_storage->light_is_distance_fade_enabled(li->light)) {
@@ -1894,15 +1931,11 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 					}
 				}
 
-				scene_state.omni_light_sort[r_omni_light_count].instance = li;
-				scene_state.omni_light_sort[r_omni_light_count].depth = distance;
-				r_omni_light_count++;
+				if (!collect_light(scene_state.omni_light_sort, r_omni_light_count, omni_heap_ready, distance, li)) {
+					continue;
+				}
 			} break;
 			case RSE::LIGHT_SPOT: {
-				if (r_spot_light_count >= (uint32_t)config->max_renderable_lights) {
-					continue;
-				}
-
 				const real_t distance = p_render_data->cam_transform.origin.distance_to(li->transform.origin);
 
 				if (light_storage->light_is_distance_fade_enabled(li->light)) {
@@ -1917,15 +1950,11 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 					}
 				}
 
-				scene_state.spot_light_sort[r_spot_light_count].instance = li;
-				scene_state.spot_light_sort[r_spot_light_count].depth = distance;
-				r_spot_light_count++;
+				if (!collect_light(scene_state.spot_light_sort, r_spot_light_count, spot_heap_ready, distance, li)) {
+					continue;
+				}
 			} break;
 			case RSE::LIGHT_AREA: {
-				if (r_area_light_count >= (uint32_t)config->max_renderable_lights) {
-					continue;
-				}
-
 				const real_t distance = p_render_data->cam_transform.origin.distance_to(li->transform.origin);
 
 				if (light_storage->light_is_distance_fade_enabled(li->light)) {
@@ -1940,9 +1969,9 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 					}
 				}
 
-				scene_state.area_light_sort[r_area_light_count].instance = li;
-				scene_state.area_light_sort[r_area_light_count].depth = distance;
-				r_area_light_count++;
+				if (!collect_light(scene_state.area_light_sort, r_area_light_count, area_heap_ready, distance, li)) {
+					continue;
+				}
 			} break;
 		}
 
@@ -1950,18 +1979,15 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 	}
 
 	if (r_omni_light_count) {
-		SortArray<InstanceSort<GLES3::LightInstance>> sorter;
-		sorter.sort(scene_state.omni_light_sort, r_omni_light_count);
+		light_sorter.sort(scene_state.omni_light_sort, r_omni_light_count);
 	}
 
 	if (r_spot_light_count) {
-		SortArray<InstanceSort<GLES3::LightInstance>> sorter;
-		sorter.sort(scene_state.spot_light_sort, r_spot_light_count);
+		light_sorter.sort(scene_state.spot_light_sort, r_spot_light_count);
 	}
 
 	if (r_area_light_count) {
-		SortArray<InstanceSort<GLES3::LightInstance>> sorter;
-		sorter.sort(scene_state.area_light_sort, r_area_light_count);
+		light_sorter.sort(scene_state.area_light_sort, r_area_light_count);
 	}
 
 	int num_positional_shadows = 0;
@@ -4629,6 +4655,17 @@ bool RasterizerSceneGLES3::free(RID p_rid) {
 	} else if (sky_owner.owns(p_rid)) {
 		Sky *sky = sky_owner.get_or_null(p_rid);
 		ERR_FAIL_NULL_V(sky, false);
+		// A sky may be released before its first draw or after a mode change.
+		// Unlink it without allocating radiance textures for the pending queue.
+		if (sky->dirty) {
+			Sky **link = &dirty_sky_list;
+			while (*link && *link != sky) {
+				link = &(*link)->dirty_list;
+			}
+			if (*link) {
+				*link = sky->dirty_list;
+			}
+		}
 		_free_sky_data(sky);
 		sky_owner.free(p_rid);
 	} else if (GLES3::LightStorage::get_singleton()->owns_light_instance(p_rid)) {

@@ -1,0 +1,752 @@
+--- a/thirdparty/glad/gl.c
++++ b/thirdparty/glad/gl.c
+@@ -39,9 +39,12 @@
+ int GLAD_GL_ES_VERSION_3_0 = 0;
+ int GLAD_GL_ES_VERSION_3_1 = 0;
+ int GLAD_GL_ES_VERSION_3_2 = 0;
++int GLAD_GL_ARB_base_instance = 0;
+ int GLAD_GL_ARB_debug_output = 0;
+ int GLAD_GL_ARB_framebuffer_object = 0;
+ int GLAD_GL_ARB_get_program_binary = 0;
++int GLAD_GL_ARB_multi_draw_indirect = 0;
++int GLAD_GL_ARB_shader_draw_parameters = 0;
+ int GLAD_GL_EXT_framebuffer_blit = 0;
+ int GLAD_GL_EXT_framebuffer_multisample = 0;
+ int GLAD_GL_EXT_framebuffer_object = 0;
+@@ -184,12 +187,15 @@
+ PFNGLDISABLEIPROC glad_glDisablei = NULL;
+ PFNGLDRAWARRAYSPROC glad_glDrawArrays = NULL;
+ PFNGLDRAWARRAYSINSTANCEDPROC glad_glDrawArraysInstanced = NULL;
++PFNGLDRAWARRAYSINSTANCEDBASEINSTANCEPROC glad_glDrawArraysInstancedBaseInstance = NULL;
+ PFNGLDRAWBUFFERPROC glad_glDrawBuffer = NULL;
+ PFNGLDRAWBUFFERSPROC glad_glDrawBuffers = NULL;
+ PFNGLDRAWELEMENTSPROC glad_glDrawElements = NULL;
+ PFNGLDRAWELEMENTSBASEVERTEXPROC glad_glDrawElementsBaseVertex = NULL;
+ PFNGLDRAWELEMENTSINSTANCEDPROC glad_glDrawElementsInstanced = NULL;
++PFNGLDRAWELEMENTSINSTANCEDBASEINSTANCEPROC glad_glDrawElementsInstancedBaseInstance = NULL;
+ PFNGLDRAWELEMENTSINSTANCEDBASEVERTEXPROC glad_glDrawElementsInstancedBaseVertex = NULL;
++PFNGLDRAWELEMENTSINSTANCEDBASEVERTEXBASEINSTANCEPROC glad_glDrawElementsInstancedBaseVertexBaseInstance = NULL;
+ PFNGLDRAWPIXELSPROC glad_glDrawPixels = NULL;
+ PFNGLDRAWRANGEELEMENTSPROC glad_glDrawRangeElements = NULL;
+ PFNGLDRAWRANGEELEMENTSBASEVERTEXPROC glad_glDrawRangeElementsBaseVertex = NULL;
+@@ -411,8 +417,10 @@
+ PFNGLMULTTRANSPOSEMATRIXDPROC glad_glMultTransposeMatrixd = NULL;
+ PFNGLMULTTRANSPOSEMATRIXFPROC glad_glMultTransposeMatrixf = NULL;
+ PFNGLMULTIDRAWARRAYSPROC glad_glMultiDrawArrays = NULL;
++PFNGLMULTIDRAWARRAYSINDIRECTPROC glad_glMultiDrawArraysIndirect = NULL;
+ PFNGLMULTIDRAWELEMENTSPROC glad_glMultiDrawElements = NULL;
+ PFNGLMULTIDRAWELEMENTSBASEVERTEXPROC glad_glMultiDrawElementsBaseVertex = NULL;
++PFNGLMULTIDRAWELEMENTSINDIRECTPROC glad_glMultiDrawElementsIndirect = NULL;
+ PFNGLMULTITEXCOORD1DPROC glad_glMultiTexCoord1d = NULL;
+ PFNGLMULTITEXCOORD1DVPROC glad_glMultiTexCoord1dv = NULL;
+ PFNGLMULTITEXCOORD1FPROC glad_glMultiTexCoord1f = NULL;
+@@ -2042,6 +2050,12 @@
+     glad_glTexParameterIuiv = (PFNGLTEXPARAMETERIUIVPROC) load(userptr, "glTexParameterIuiv");
+     glad_glTexStorage3DMultisample = (PFNGLTEXSTORAGE3DMULTISAMPLEPROC) load(userptr, "glTexStorage3DMultisample");
+ }
++static void glad_gl_load_GL_ARB_base_instance( GLADuserptrloadfunc load, void* userptr) {
++    if(!GLAD_GL_ARB_base_instance) return;
++    glad_glDrawArraysInstancedBaseInstance = (PFNGLDRAWARRAYSINSTANCEDBASEINSTANCEPROC) load(userptr, "glDrawArraysInstancedBaseInstance");
++    glad_glDrawElementsInstancedBaseInstance = (PFNGLDRAWELEMENTSINSTANCEDBASEINSTANCEPROC) load(userptr, "glDrawElementsInstancedBaseInstance");
++    glad_glDrawElementsInstancedBaseVertexBaseInstance = (PFNGLDRAWELEMENTSINSTANCEDBASEVERTEXBASEINSTANCEPROC) load(userptr, "glDrawElementsInstancedBaseVertexBaseInstance");
++}
+ static void glad_gl_load_GL_ARB_debug_output( GLADuserptrloadfunc load, void* userptr) {
+     if(!GLAD_GL_ARB_debug_output) return;
+     glad_glDebugMessageCallbackARB = (PFNGLDEBUGMESSAGECALLBACKARBPROC) load(userptr, "glDebugMessageCallbackARB");
+@@ -2077,6 +2091,11 @@
+     glad_glGetProgramBinary = (PFNGLGETPROGRAMBINARYPROC) load(userptr, "glGetProgramBinary");
+     glad_glProgramBinary = (PFNGLPROGRAMBINARYPROC) load(userptr, "glProgramBinary");
+     glad_glProgramParameteri = (PFNGLPROGRAMPARAMETERIPROC) load(userptr, "glProgramParameteri");
++}
++static void glad_gl_load_GL_ARB_multi_draw_indirect( GLADuserptrloadfunc load, void* userptr) {
++    if(!GLAD_GL_ARB_multi_draw_indirect) return;
++    glad_glMultiDrawArraysIndirect = (PFNGLMULTIDRAWARRAYSINDIRECTPROC) load(userptr, "glMultiDrawArraysIndirect");
++    glad_glMultiDrawElementsIndirect = (PFNGLMULTIDRAWELEMENTSINDIRECTPROC) load(userptr, "glMultiDrawElementsIndirect");
+ }
+ static void glad_gl_load_GL_EXT_framebuffer_blit( GLADuserptrloadfunc load, void* userptr) {
+     if(!GLAD_GL_EXT_framebuffer_blit) return;
+@@ -2206,9 +2225,12 @@
+     char **exts_i = NULL;
+     if (!glad_gl_get_extensions(&exts, &exts_i)) return 0;
+ 
++    GLAD_GL_ARB_base_instance = glad_gl_has_extension(exts, exts_i, "GL_ARB_base_instance");
+     GLAD_GL_ARB_debug_output = glad_gl_has_extension(exts, exts_i, "GL_ARB_debug_output");
+     GLAD_GL_ARB_framebuffer_object = glad_gl_has_extension(exts, exts_i, "GL_ARB_framebuffer_object");
+     GLAD_GL_ARB_get_program_binary = glad_gl_has_extension(exts, exts_i, "GL_ARB_get_program_binary");
++    GLAD_GL_ARB_multi_draw_indirect = glad_gl_has_extension(exts, exts_i, "GL_ARB_multi_draw_indirect");
++    GLAD_GL_ARB_shader_draw_parameters = glad_gl_has_extension(exts, exts_i, "GL_ARB_shader_draw_parameters");
+     GLAD_GL_EXT_framebuffer_blit = glad_gl_has_extension(exts, exts_i, "GL_EXT_framebuffer_blit");
+     GLAD_GL_EXT_framebuffer_multisample = glad_gl_has_extension(exts, exts_i, "GL_EXT_framebuffer_multisample");
+     GLAD_GL_EXT_framebuffer_object = glad_gl_has_extension(exts, exts_i, "GL_EXT_framebuffer_object");
+@@ -2281,9 +2303,11 @@
+     glad_gl_load_GL_VERSION_3_3(load, userptr);
+ 
+     if (!glad_gl_find_extensions_gl()) return 0;
++    glad_gl_load_GL_ARB_base_instance(load, userptr);
+     glad_gl_load_GL_ARB_debug_output(load, userptr);
+     glad_gl_load_GL_ARB_framebuffer_object(load, userptr);
+     glad_gl_load_GL_ARB_get_program_binary(load, userptr);
++    glad_gl_load_GL_ARB_multi_draw_indirect(load, userptr);
+     glad_gl_load_GL_EXT_framebuffer_blit(load, userptr);
+     glad_gl_load_GL_EXT_framebuffer_multisample(load, userptr);
+     glad_gl_load_GL_EXT_framebuffer_object(load, userptr);
+@@ -2614,10 +2638,6 @@
+   typedef __eglMustCastToProperFunctionPointerType (GLAD_API_PTR *PFNEGLGETPROCADDRESSPROC)(const char *name);
+ #endif
+   extern __eglMustCastToProperFunctionPointerType emscripten_GetProcAddress(const char *name);
+-#elif EGL_STATIC
+-  typedef void (*__eglMustCastToProperFunctionPointerType)(void);
+-  typedef __eglMustCastToProperFunctionPointerType (GLAD_API_PTR *PFNEGLGETPROCADDRESSPROC)(const char *name);
+-  extern __eglMustCastToProperFunctionPointerType GLAD_API_PTR eglGetProcAddress(const char *name);
+ #elif defined(GLAD_GLES2_USE_SYSTEM_EGL)
+   #include <EGL/egl.h>
+   typedef __eglMustCastToProperFunctionPointerType (GLAD_API_PTR *PFNEGLGETPROCADDRESSPROC)(const char *name);
+@@ -2637,7 +2657,7 @@
+     GLADapiproc result = NULL;
+ 
+ #if GLAD_PLATFORM_EMSCRIPTEN
+-    GLAD_UNUSED(&glad_dlsym_handle);
++    GLAD_UNUSED(glad_dlsym_handle);
+ #else
+     result = glad_dlsym_handle(userptr.handle, name);
+ #endif
+@@ -2661,7 +2681,7 @@
+ #endif
+ 
+ #if GLAD_PLATFORM_EMSCRIPTEN
+-    GLAD_UNUSED(&glad_get_dlopen_handle);
++    GLAD_UNUSED(glad_get_dlopen_handle);
+     return NULL;
+ #else
+     if (_glad_GLES2_loader_handle == NULL) {
+@@ -2693,8 +2713,8 @@
+ #if GLAD_PLATFORM_EMSCRIPTEN
+     GLAD_UNUSED(handle);
+     GLAD_UNUSED(did_load);
+-    GLAD_UNUSED(&glad_gles2_dlopen_handle);
+-    GLAD_UNUSED(&glad_gles2_build_userptr);
++    GLAD_UNUSED(glad_gles2_dlopen_handle);
++    GLAD_UNUSED(glad_gles2_build_userptr);
+     userptr.get_proc_address_ptr = emscripten_GetProcAddress;
+     version = gladLoadGLES2UserPtr(glad_gles2_get_proc, &userptr);
+ #else
+--- a/thirdparty/glad/glad/gl.h
++++ b/thirdparty/glad/glad/gl.h
+@@ -1,11 +1,11 @@
+ /**
+- * Loader generated by glad 2.0.8 on Mon Jun  9 09:24:46 2025
++ * Loader generated by glad 2.0.8 on -
+  *
+  * SPDX-License-Identifier: (WTFPL OR CC0-1.0) AND Apache-2.0
+  *
+  * Generator: C/C++
+  * Specification: gl
+- * Extensions: 8
++ * Extensions: 11
+  *
+  * APIs:
+  *  - gl:compatibility=3.3
+@@ -20,10 +20,10 @@
+  *  - ON_DEMAND = False
+  *
+  * Commandline:
+- *    --merge --api='gl:compatibility=3.3,gles2=3.2' --extensions='GL_ARB_debug_output,GL_ARB_framebuffer_object,GL_ARB_get_program_binary,GL_EXT_framebuffer_blit,GL_EXT_framebuffer_multisample,GL_EXT_framebuffer_object,GL_OVR_multiview,GL_OVR_multiview2' c --loader
++ *    --merge --api='gl:compatibility=3.3,gles2=3.2' --extensions='GL_ARB_base_instance,GL_ARB_debug_output,GL_ARB_framebuffer_object,GL_ARB_get_program_binary,GL_ARB_multi_draw_indirect,GL_ARB_shader_draw_parameters,GL_EXT_framebuffer_blit,GL_EXT_framebuffer_multisample,GL_EXT_framebuffer_object,GL_OVR_multiview,GL_OVR_multiview2' c --loader
+  *
+  * Online:
+- *    http://glad.sh/#api=gl%3Acompatibility%3D3.3%2Cgles2%3D3.2&extensions=GL_ARB_debug_output%2CGL_ARB_framebuffer_object%2CGL_ARB_get_program_binary%2CGL_EXT_framebuffer_blit%2CGL_EXT_framebuffer_multisample%2CGL_EXT_framebuffer_object%2CGL_OVR_multiview%2CGL_OVR_multiview2&generator=c&options=MERGE%2CLOADER
++ *    http://glad.sh/#api=gl%3Acompatibility%3D3.3%2Cgles2%3D3.2&extensions=GL_ARB_base_instance%2CGL_ARB_debug_output%2CGL_ARB_framebuffer_object%2CGL_ARB_get_program_binary%2CGL_ARB_multi_draw_indirect%2CGL_ARB_shader_draw_parameters%2CGL_EXT_framebuffer_blit%2CGL_EXT_framebuffer_multisample%2CGL_EXT_framebuffer_object%2CGL_OVR_multiview%2CGL_OVR_multiview2&generator=c&options=MERGE%2CLOADER
+  *
+  */
+ 
+@@ -1972,12 +1972,18 @@
+ GLAD_API_CALL int GLAD_GL_ES_VERSION_3_1;
+ #define GL_ES_VERSION_3_2 1
+ GLAD_API_CALL int GLAD_GL_ES_VERSION_3_2;
++#define GL_ARB_base_instance 1
++GLAD_API_CALL int GLAD_GL_ARB_base_instance;
+ #define GL_ARB_debug_output 1
+ GLAD_API_CALL int GLAD_GL_ARB_debug_output;
+ #define GL_ARB_framebuffer_object 1
+ GLAD_API_CALL int GLAD_GL_ARB_framebuffer_object;
+ #define GL_ARB_get_program_binary 1
+ GLAD_API_CALL int GLAD_GL_ARB_get_program_binary;
++#define GL_ARB_multi_draw_indirect 1
++GLAD_API_CALL int GLAD_GL_ARB_multi_draw_indirect;
++#define GL_ARB_shader_draw_parameters 1
++GLAD_API_CALL int GLAD_GL_ARB_shader_draw_parameters;
+ #define GL_EXT_framebuffer_blit 1
+ GLAD_API_CALL int GLAD_GL_EXT_framebuffer_blit;
+ #define GL_EXT_framebuffer_multisample 1
+@@ -2124,12 +2130,15 @@
+ typedef void (GLAD_API_PTR *PFNGLDISABLEIPROC)(GLenum target, GLuint index);
+ typedef void (GLAD_API_PTR *PFNGLDRAWARRAYSPROC)(GLenum mode, GLint first, GLsizei count);
+ typedef void (GLAD_API_PTR *PFNGLDRAWARRAYSINSTANCEDPROC)(GLenum mode, GLint first, GLsizei count, GLsizei instancecount);
++typedef void (GLAD_API_PTR *PFNGLDRAWARRAYSINSTANCEDBASEINSTANCEPROC)(GLenum mode, GLint first, GLsizei count, GLsizei instancecount, GLuint baseinstance);
+ typedef void (GLAD_API_PTR *PFNGLDRAWBUFFERPROC)(GLenum buf);
+ typedef void (GLAD_API_PTR *PFNGLDRAWBUFFERSPROC)(GLsizei n, const GLenum * bufs);
+ typedef void (GLAD_API_PTR *PFNGLDRAWELEMENTSPROC)(GLenum mode, GLsizei count, GLenum type, const void * indices);
+ typedef void (GLAD_API_PTR *PFNGLDRAWELEMENTSBASEVERTEXPROC)(GLenum mode, GLsizei count, GLenum type, const void * indices, GLint basevertex);
+ typedef void (GLAD_API_PTR *PFNGLDRAWELEMENTSINSTANCEDPROC)(GLenum mode, GLsizei count, GLenum type, const void * indices, GLsizei instancecount);
++typedef void (GLAD_API_PTR *PFNGLDRAWELEMENTSINSTANCEDBASEINSTANCEPROC)(GLenum mode, GLsizei count, GLenum type, const void * indices, GLsizei instancecount, GLuint baseinstance);
+ typedef void (GLAD_API_PTR *PFNGLDRAWELEMENTSINSTANCEDBASEVERTEXPROC)(GLenum mode, GLsizei count, GLenum type, const void * indices, GLsizei instancecount, GLint basevertex);
++typedef void (GLAD_API_PTR *PFNGLDRAWELEMENTSINSTANCEDBASEVERTEXBASEINSTANCEPROC)(GLenum mode, GLsizei count, GLenum type, const void * indices, GLsizei instancecount, GLint basevertex, GLuint baseinstance);
+ typedef void (GLAD_API_PTR *PFNGLDRAWPIXELSPROC)(GLsizei width, GLsizei height, GLenum format, GLenum type, const void * pixels);
+ typedef void (GLAD_API_PTR *PFNGLDRAWRANGEELEMENTSPROC)(GLenum mode, GLuint start, GLuint end, GLsizei count, GLenum type, const void * indices);
+ typedef void (GLAD_API_PTR *PFNGLDRAWRANGEELEMENTSBASEVERTEXPROC)(GLenum mode, GLuint start, GLuint end, GLsizei count, GLenum type, const void * indices, GLint basevertex);
+@@ -2351,8 +2360,10 @@
+ typedef void (GLAD_API_PTR *PFNGLMULTTRANSPOSEMATRIXDPROC)(const GLdouble * m);
+ typedef void (GLAD_API_PTR *PFNGLMULTTRANSPOSEMATRIXFPROC)(const GLfloat * m);
+ typedef void (GLAD_API_PTR *PFNGLMULTIDRAWARRAYSPROC)(GLenum mode, const GLint * first, const GLsizei * count, GLsizei drawcount);
++typedef void (GLAD_API_PTR *PFNGLMULTIDRAWARRAYSINDIRECTPROC)(GLenum mode, const void * indirect, GLsizei drawcount, GLsizei stride);
+ typedef void (GLAD_API_PTR *PFNGLMULTIDRAWELEMENTSPROC)(GLenum mode, const GLsizei * count, GLenum type, const void *const* indices, GLsizei drawcount);
+ typedef void (GLAD_API_PTR *PFNGLMULTIDRAWELEMENTSBASEVERTEXPROC)(GLenum mode, const GLsizei * count, GLenum type, const void *const* indices, GLsizei drawcount, const GLint * basevertex);
++typedef void (GLAD_API_PTR *PFNGLMULTIDRAWELEMENTSINDIRECTPROC)(GLenum mode, GLenum type, const void * indirect, GLsizei drawcount, GLsizei stride);
+ typedef void (GLAD_API_PTR *PFNGLMULTITEXCOORD1DPROC)(GLenum target, GLdouble s);
+ typedef void (GLAD_API_PTR *PFNGLMULTITEXCOORD1DVPROC)(GLenum target, const GLdouble * v);
+ typedef void (GLAD_API_PTR *PFNGLMULTITEXCOORD1FPROC)(GLenum target, GLfloat s);
+@@ -3116,6 +3127,8 @@
+ #define glDrawArrays glad_glDrawArrays
+ GLAD_API_CALL PFNGLDRAWARRAYSINSTANCEDPROC glad_glDrawArraysInstanced;
+ #define glDrawArraysInstanced glad_glDrawArraysInstanced
++GLAD_API_CALL PFNGLDRAWARRAYSINSTANCEDBASEINSTANCEPROC glad_glDrawArraysInstancedBaseInstance;
++#define glDrawArraysInstancedBaseInstance glad_glDrawArraysInstancedBaseInstance
+ GLAD_API_CALL PFNGLDRAWBUFFERPROC glad_glDrawBuffer;
+ #define glDrawBuffer glad_glDrawBuffer
+ GLAD_API_CALL PFNGLDRAWBUFFERSPROC glad_glDrawBuffers;
+@@ -3126,8 +3139,12 @@
+ #define glDrawElementsBaseVertex glad_glDrawElementsBaseVertex
+ GLAD_API_CALL PFNGLDRAWELEMENTSINSTANCEDPROC glad_glDrawElementsInstanced;
+ #define glDrawElementsInstanced glad_glDrawElementsInstanced
++GLAD_API_CALL PFNGLDRAWELEMENTSINSTANCEDBASEINSTANCEPROC glad_glDrawElementsInstancedBaseInstance;
++#define glDrawElementsInstancedBaseInstance glad_glDrawElementsInstancedBaseInstance
+ GLAD_API_CALL PFNGLDRAWELEMENTSINSTANCEDBASEVERTEXPROC glad_glDrawElementsInstancedBaseVertex;
+ #define glDrawElementsInstancedBaseVertex glad_glDrawElementsInstancedBaseVertex
++GLAD_API_CALL PFNGLDRAWELEMENTSINSTANCEDBASEVERTEXBASEINSTANCEPROC glad_glDrawElementsInstancedBaseVertexBaseInstance;
++#define glDrawElementsInstancedBaseVertexBaseInstance glad_glDrawElementsInstancedBaseVertexBaseInstance
+ GLAD_API_CALL PFNGLDRAWPIXELSPROC glad_glDrawPixels;
+ #define glDrawPixels glad_glDrawPixels
+ GLAD_API_CALL PFNGLDRAWRANGEELEMENTSPROC glad_glDrawRangeElements;
+@@ -3570,10 +3587,14 @@
+ #define glMultTransposeMatrixf glad_glMultTransposeMatrixf
+ GLAD_API_CALL PFNGLMULTIDRAWARRAYSPROC glad_glMultiDrawArrays;
+ #define glMultiDrawArrays glad_glMultiDrawArrays
++GLAD_API_CALL PFNGLMULTIDRAWARRAYSINDIRECTPROC glad_glMultiDrawArraysIndirect;
++#define glMultiDrawArraysIndirect glad_glMultiDrawArraysIndirect
+ GLAD_API_CALL PFNGLMULTIDRAWELEMENTSPROC glad_glMultiDrawElements;
+ #define glMultiDrawElements glad_glMultiDrawElements
+ GLAD_API_CALL PFNGLMULTIDRAWELEMENTSBASEVERTEXPROC glad_glMultiDrawElementsBaseVertex;
+ #define glMultiDrawElementsBaseVertex glad_glMultiDrawElementsBaseVertex
++GLAD_API_CALL PFNGLMULTIDRAWELEMENTSINDIRECTPROC glad_glMultiDrawElementsIndirect;
++#define glMultiDrawElementsIndirect glad_glMultiDrawElementsIndirect
+ GLAD_API_CALL PFNGLMULTITEXCOORD1DPROC glad_glMultiTexCoord1d;
+ #define glMultiTexCoord1d glad_glMultiTexCoord1d
+ GLAD_API_CALL PFNGLMULTITEXCOORD1DVPROC glad_glMultiTexCoord1dv;
+--- a/drivers/gles3/storage/config.h
++++ b/drivers/gles3/storage/config.h
+@@ -56,6 +56,7 @@
+ public:
+ 	bool use_nearest_mip_filter = false;
+ 	bool use_depth_prepass = true;
++	bool shadow_multidraw_supported = false;
+ 
+ 	GLint max_vertex_texture_image_units = 0;
+ 	GLint max_texture_image_units = 0;
+--- a/drivers/gles3/storage/config.cpp
++++ b/drivers/gles3/storage/config.cpp
+@@ -258,6 +258,16 @@
+ #ifdef WEB_ENABLED
+ 	polyfill_half2float = false;
+ #endif
++#ifdef GLAD_ENABLED
++	// Optional desktop capability only. The existing GLES/GL3 renderer remains the fallback.
++	shadow_multidraw_supported = RasterizerUtilGLES3::is_gles_over_gl() &&
++			GLAD_GL_ARB_multi_draw_indirect && GLAD_GL_ARB_shader_draw_parameters &&
++			glMultiDrawElementsIndirect != nullptr && max_uniform_buffer_size >= 128 * 112;
++#endif
++	if (OS::get_singleton()->get_environment("HARBORTOWN_SHADOW_MDI_PROBE") == "1") {
++		print_line(vformat("Shadow MDI capability | supported: %s | max_uniform_buffer_bytes: %d | desktop_gl: %s", shadow_multidraw_supported, max_uniform_buffer_size, RasterizerUtilGLES3::is_gles_over_gl()));
++	}
++
+ }
+ 
+ Config::~Config() {
+--- a/drivers/gles3/storage/mesh_storage.h
++++ b/drivers/gles3/storage/mesh_storage.h
+@@ -61,6 +61,7 @@
+ 		};
+ 		RSE::PrimitiveType primitive = RSE::PRIMITIVE_POINTS;
+ 		uint64_t format = 0;
++		uint64_t shadow_pool_version = 0;
+ 
+ 		GLuint vertex_buffer = 0;
+ 		GLuint attribute_buffer = 0;
+@@ -252,6 +253,7 @@
+ 	/* Mesh */
+ 
+ 	mutable RID_Owner<Mesh, true> mesh_owner;
++	uint64_t next_shadow_pool_version = 1;
+ 
+ 	void _mesh_surface_generate_version_for_input_mask(Mesh::Surface::Version &v, Mesh::Surface *s, uint64_t p_input_mask, bool p_uses_motion_vectors, MeshInstance::Surface *mis = nullptr, int p_current_vertex_buffer = 0, int p_prev_vertex_buffer = 0);
+ 	void _mesh_surface_clear(Mesh *mesh, int p_surface);
+--- a/drivers/gles3/storage/mesh_storage.cpp
++++ b/drivers/gles3/storage/mesh_storage.cpp
+@@ -214,6 +214,7 @@
+ #endif
+ 
+ 	Mesh::Surface *s = memnew(Mesh::Surface);
++	s->shadow_pool_version = next_shadow_pool_version++;
+ 
+ 	s->format = new_surface.format;
+ 	s->primitive = new_surface.primitive;
+@@ -545,6 +546,7 @@
+ 	uint64_t data_size = p_data.size();
+ 	ERR_FAIL_COND(p_offset + data_size > mesh->surfaces[p_surface]->vertex_buffer_size);
+ 	const uint8_t *r = p_data.ptr();
++	mesh->surfaces[p_surface]->shadow_pool_version = next_shadow_pool_version++;
+ 
+ 	glBindBuffer(GL_ARRAY_BUFFER, mesh->surfaces[p_surface]->vertex_buffer);
+ 	glBufferSubData(GL_ARRAY_BUFFER, p_offset, data_size, r);
+@@ -590,6 +592,7 @@
+ 	uint64_t data_size = p_data.size();
+ 	ERR_FAIL_COND(p_offset + data_size > mesh->surfaces[p_surface]->index_buffer_size);
+ 	const uint8_t *r = p_data.ptr();
++	mesh->surfaces[p_surface]->shadow_pool_version = next_shadow_pool_version++;
+ 
+ 	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, mesh->surfaces[p_surface]->index_buffer);
+ 	glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, p_offset, data_size, r);
+--- a/drivers/gles3/rasterizer_scene_gles3.h
++++ b/drivers/gles3/rasterizer_scene_gles3.h
+@@ -43,6 +43,7 @@
+ #include "servers/rendering/rendering_server_types.h"
+ 
+ class RenderSceneBuffersGLES3;
++namespace GLES3 { class ShadowMeshPool; }
+ 
+ enum RenderListType {
+ 	RENDER_LIST_OPAQUE, //used for opaque objects
+@@ -752,6 +753,10 @@
+ 	};
+ 
+ 	RenderList render_list[RENDER_LIST_MAX];
++	GLES3::ShadowMeshPool *shadow_mdi_pool = nullptr;
++	GLuint shadow_mdi_metadata = 0;
++	GLuint shadow_mdi_commands = 0;
++	uint32_t _try_shadow_multidraw(RenderListParameters *p_params, const RenderDataGLES3 *p_render_data, uint32_t p_from, uint32_t p_to, uint32_t &r_resume, bool &r_state_changed);
+ 
+ 	RSE::DecalFilter decals_filter = RSE::DECAL_FILTER_LINEAR_MIPMAPS;
+ 
+--- a/drivers/gles3/rasterizer_scene_gles3.cpp
++++ b/drivers/gles3/rasterizer_scene_gles3.cpp
+@@ -33,6 +33,8 @@
+ #ifdef GLES3_ENABLED
+ 
+ #include "core/config/project_settings.h"
++#include "core/os/os.h"
++#include "drivers/gles3/shadow_mesh_pool.h"
+ #include "core/templates/sort_array.h"
+ #include "drivers/gles3/effects/copy_effects.h"
+ #include "drivers/gles3/effects/cubemap_filter.h"
+@@ -3251,6 +3253,110 @@
+ 	glBindTexture(GL_TEXTURE_2D, 0);
+ }
+ 
++uint32_t RasterizerSceneGLES3::_try_shadow_multidraw(RenderListParameters *p_params, const RenderDataGLES3 *p_render_data, uint32_t p_from, uint32_t p_to, uint32_t &r_resume, bool &r_state_changed) {
++	r_state_changed = false;
++	r_resume = p_from + 1;
++#ifdef GLAD_ENABLED
++	if (!GLES3::Config::get_singleton()->shadow_multidraw_supported || p_render_data->view_count != 1 || p_params->force_wireframe || get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_DISABLED) {
++		return 0;
++	}
++	auto eligible = [&](GeometryInstanceSurface *s) {
++		GeometryInstanceGLES3 *g = s->owner;
++		return (s->flags & GeometryInstanceSurface::FLAG_USES_SHARED_SHADOW_MATERIAL) && s->surface_shadow && g->data && g->data->base_type == RSE::INSTANCE_MESH && g->instance_count == -1 &&
++				!g->mesh_instance.is_valid() && !g->data->skeleton.is_valid() && g->store_transform_cache && g->transform.basis.determinant() > 0.0 && s->primitive == RSE::PRIMITIVE_TRIANGLES &&
++				g->shader_uniforms_offset == -1 && !g->data->material_overlay.is_valid() && !g->fade_near && !g->fade_far && g->force_alpha == 1.0 && g->parent_fade_alpha == 1.0 && !s->shader_shadow->uses_time;
++	};
++	GeometryInstanceSurface *first = p_params->elements[p_from];
++	if (!eligible(first)) { return 0; }
++	GLES3::Mesh::Surface *first_mesh = reinterpret_cast<GLES3::Mesh::Surface *>(first->surface_shadow);
++	const bool first_index16 = first_mesh->vertex_count <= 65536;
++	uint32_t run = 1;
++	for (; p_from + run < p_to && run < 128; run++) {
++		GeometryInstanceSurface *s = p_params->elements[p_from + run];
++		if (!eligible(s)) { break; }
++		GLES3::Mesh::Surface *m = reinterpret_cast<GLES3::Mesh::Surface *>(s->surface_shadow);
++		if (m->format != first_mesh->format || (m->vertex_count <= 65536) != first_index16 || s->shader_shadow != first->shader_shadow || s->material_shadow != first->material_shadow || s->flags != first->flags ||
++				s->owner->flags_cache != first->owner->flags_cache || s->owner->mirror != first->owner->mirror || s->owner->non_uniform_scale != first->owner->non_uniform_scale) { break; }
++	}
++	r_resume = p_from + run;
++	if (run < 4) { return 0; }
++	if (!shadow_mdi_pool) { shadow_mdi_pool = memnew(GLES3::ShadowMeshPool); }
++	struct Command { uint32_t count, instances, first_index; int32_t base_vertex; uint32_t base_instance; };
++	struct DrawData { float world[16]; float origin[4]; float size[4]; float uv_scale[4]; };
++	static_assert(sizeof(Command) == 20);
++	static_assert(sizeof(DrawData) == 112);
++	Command commands[128] = {};
++	DrawData metadata[128] = {};
++	GLES3::ShadowMeshPool::Pool *pool = nullptr;
++	for (uint32_t j = 0; j < run; j++) {
++		GeometryInstanceSurface *s = p_params->elements[p_from + j];
++		GLES3::Mesh::Surface *m = reinterpret_cast<GLES3::Mesh::Surface *>(s->surface_shadow);
++		GLES3::ShadowMeshPool::Entry entry;
++		r_state_changed = true; // Pool uploads may alter GL state, even on fallback.
++		if (!shadow_mdi_pool->get(m, first->shader_shadow->vertex_input_mask, entry) || (pool && pool != entry.pool) || s->lod_index > m->lod_count) { return 0; }
++		pool = entry.pool;
++		commands[j] = { s->lod_index ? s->index_count : m->index_count, 1, entry.first_indices[s->lod_index], entry.base_vertex, 0 };
++		const Transform3D &tr = s->owner->transform;
++		for (uint32_t col = 0; col < 3; col++) {
++			for (uint32_t row = 0; row < 3; row++) { metadata[j].world[col * 4 + row] = tr.basis.rows[row][col]; }
++		}
++		metadata[j].world[12] = tr.origin.x; metadata[j].world[13] = tr.origin.y; metadata[j].world[14] = tr.origin.z; metadata[j].world[15] = 1.0f;
++		// Match the existing draw loop's metadata source, including shadow-mesh overrides.
++		GLES3::Mesh::Surface *original = reinterpret_cast<GLES3::Mesh::Surface *>(s->surface);
++		const bool compressed = original->format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES;
++		for (uint32_t axis = 0; axis < 3; axis++) {
++			metadata[j].origin[axis] = compressed ? original->aabb.position[axis] : 0.0f;
++			metadata[j].size[axis] = compressed ? original->aabb.size[axis] : 1.0f;
++		}
++		for (uint32_t axis = 0; axis < 4; axis++) { metadata[j].uv_scale[axis] = compressed ? original->uv_scale[axis] : 0.0f; }
++	}
++	GLES3::MaterialStorage *materials = GLES3::MaterialStorage::get_singleton();
++	const uint64_t spec = p_params->spec_constant_base_flags | SceneShaderGLES3::USE_SHADOW_MULTIDRAW;
++	const auto variant = SceneShaderGLES3::MODE_DEPTH;
++	GLES3::SceneShaderData *shader = first->shader_shadow;
++	if (!materials->shaders.scene_shader.version_bind_shader(shader->version, variant, spec)) { return 0; }
++	first->material_shadow->bind_uniforms();
++	materials->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::OPAQUE_PREPASS_THRESHOLD, .1f, shader->version, variant, spec);
++	materials->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::MODEL_FLAGS, first->owner->flags_cache, shader->version, variant, spec);
++	materials->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::INSTANCE_OFFSET, uint32_t(-1), shader->version, variant, spec);
++	if (!shadow_mdi_metadata) {
++		glGenBuffers(1, &shadow_mdi_metadata);
++		glBindBuffer(GL_UNIFORM_BUFFER, shadow_mdi_metadata);
++		GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_UNIFORM_BUFFER, shadow_mdi_metadata, sizeof(metadata), nullptr, GL_STREAM_DRAW, "Experimental shadow metadata");
++		glGenBuffers(1, &shadow_mdi_commands);
++		glBindBuffer(GL_DRAW_INDIRECT_BUFFER, shadow_mdi_commands);
++		GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_DRAW_INDIRECT_BUFFER, shadow_mdi_commands, sizeof(commands), nullptr, GL_STREAM_DRAW, "Experimental shadow commands");
++	}
++	glBindBuffer(GL_UNIFORM_BUFFER, shadow_mdi_metadata);
++	glBufferData(GL_UNIFORM_BUFFER, sizeof(metadata), nullptr, GL_STREAM_DRAW);
++	glBufferSubData(GL_UNIFORM_BUFFER, 0, run * sizeof(DrawData), metadata);
++	glBindBufferBase(GL_UNIFORM_BUFFER, 12, shadow_mdi_metadata);
++	glBindBuffer(GL_DRAW_INDIRECT_BUFFER, shadow_mdi_commands);
++	glBufferData(GL_DRAW_INDIRECT_BUFFER, sizeof(commands), nullptr, GL_STREAM_DRAW);
++	glBufferSubData(GL_DRAW_INDIRECT_BUFFER, 0, run * sizeof(Command), commands);
++	scene_state.set_gl_depth_func(GL_GEQUAL);
++	scene_state.enable_gl_stencil_test(false);
++	RSE::CullMode cull = shader->cull_mode;
++	if (first->flags & GeometryInstanceSurface::FLAG_USES_DOUBLE_SIDED_SHADOWS) { cull = RSE::CULL_MODE_DISABLED; }
++	else if (first->owner->mirror != p_params->reverse_cull) {
++		if (cull == RSE::CULL_MODE_FRONT) { cull = RSE::CULL_MODE_BACK; }
++		else if (cull == RSE::CULL_MODE_BACK) { cull = RSE::CULL_MODE_FRONT; }
++	}
++	scene_state.set_gl_cull_mode(cull);
++	pool->bind();
++	glMultiDrawElementsIndirect(GL_TRIANGLES, pool->index_type, nullptr, run, sizeof(Command));
++	if (p_render_data->render_info) { p_render_data->render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE][RSE::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++; }
++	glBindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
++	glBindBuffer(GL_UNIFORM_BUFFER, 0);
++	glBindVertexArray(0);
++	static bool reported = false;
++	if (!reported) { print_line(vformat("Shadow MDI submitted first batch | commands: %d", run)); reported = true; }
++	return run;
++#else
++	return 0;
++#endif
++}
++
+ template <PassMode p_pass_mode>
+ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params, const RenderDataGLES3 *p_render_data, uint32_t p_from_element, uint32_t p_to_element, bool p_alpha_pass) {
+ 	GLES3::MeshStorage *mesh_storage = GLES3::MeshStorage::get_singleton();
+@@ -3342,7 +3448,24 @@
+ 		}
+ 	}
+ 
++	static const bool shadow_mdi_enabled = OS::get_singleton()->get_environment("HARBORTOWN_SHADOW_MDI") == "1";
++	uint32_t shadow_mdi_resume = p_from_element;
+ 	for (uint32_t i = p_from_element; i < p_to_element; i++) {
++		if constexpr (p_pass_mode == PASS_MODE_SHADOW) {
++			if (shadow_mdi_enabled && config->shadow_multidraw_supported && i >= shadow_mdi_resume) {
++				bool state_changed = false;
++				uint32_t consumed = _try_shadow_multidraw(p_params, p_render_data, i, p_to_element, shadow_mdi_resume, state_changed);
++				// Eligibility-only rejection leaves the draw loop's cached GL state valid.
++				if (state_changed) {
++					prev_vertex_array_gl = prev_index_array_gl = 0;
++					prev_shader = nullptr;
++					prev_material_data = nullptr;
++					prev_inst = nullptr;
++				}
++				if (consumed) { i += consumed - 1; continue; }
++			}
++		}
++
+ 		GeometryInstanceSurface *surf = p_params->elements[i];
+ 		GeometryInstanceGLES3 *inst = surf->owner;
+ 
+@@ -4910,6 +5033,10 @@
+ }
+ 
+ RasterizerSceneGLES3::~RasterizerSceneGLES3() {
++	if (shadow_mdi_pool) { memdelete(shadow_mdi_pool); }
++	if (shadow_mdi_metadata) { GLES3::Utilities::get_singleton()->buffer_free_data(shadow_mdi_metadata); }
++	if (shadow_mdi_commands) { GLES3::Utilities::get_singleton()->buffer_free_data(shadow_mdi_commands); }
++
+ 	if (ltc.lut1_texture.is_valid()) {
+ 		RS::get_singleton()->free_rid(ltc.lut1_texture);
+ 	}
+--- a/drivers/gles3/shader_gles3.cpp
++++ b/drivers/gles3/shader_gles3.cpp
+@@ -228,6 +228,12 @@
+ 	builder.append("#define MAX_VIEWS 1\n");
+ 	builder.append("#endif\n");
+ 
++	if (GLES3::Config::get_singleton()->shadow_multidraw_supported) {
++		builder.append("#ifdef USE_SHADOW_MULTIDRAW\n#extension GL_ARB_shader_draw_parameters : require\n#endif\n");
++	} else {
++		builder.append("#undef USE_SHADOW_MULTIDRAW\n");
++	}
++
+ 	// Default to highp precision unless specified otherwise.
+ 	builder.append("precision highp float;\n");
+ 	builder.append("precision highp int;\n");
+--- a/drivers/gles3/shaders/scene.glsl
++++ b/drivers/gles3/shaders/scene.glsl
+@@ -43,6 +43,7 @@
+ LIGHTMAP_BICUBIC_FILTER = false
+ RENDER_MOTION_VECTORS = false
+ USE_LIGHTMAP_SPECULAR = false
++USE_SHADOW_MULTIDRAW = false
+ 
+ 
+ #[vertex]
+@@ -512,6 +513,18 @@
+ #endif // USE_MULTIVIEW
+ 
+ uniform highp mat4 world_transform;
++#ifdef USE_SHADOW_MULTIDRAW
++struct ShadowDrawMetadata {
++	highp mat4 world;
++	highp vec4 origin;
++	highp vec4 size;
++	highp vec4 uv_scale;
++};
++layout(std140) uniform ShadowDrawMetadataBlock { // ubo:12
++	ShadowDrawMetadata data[128];
++} shadow_draw_metadata;
++#endif
++
+ uniform highp vec3 compressed_aabb_position;
+ uniform highp vec3 compressed_aabb_size;
+ uniform highp vec4 uv_scale;
+@@ -982,9 +995,15 @@
+ #endif // defined(RENDER_MOTION_VECTORS)
+ 
+ 	vertex_shader(vertex_angle_attrib,
++#ifdef USE_SHADOW_MULTIDRAW
++			shadow_draw_metadata.data[gl_DrawIDARB].size.xyz,
++			shadow_draw_metadata.data[gl_DrawIDARB].origin.xyz,
++			shadow_draw_metadata.data[gl_DrawIDARB].world,
++#else
+ 			compressed_aabb_size,
+ 			compressed_aabb_position,
+ 			world_transform,
++#endif
+ 			model_flags,
+ 			scene_data_block.data,
+ #ifdef USE_INSTANCING
+@@ -1008,7 +1027,11 @@
+ 			multiview_data_block.data.inv_projection_matrix_view[ViewIndex],
+ 			multiview_data_block.data.eye_offset[ViewIndex].xyz,
+ #endif
++#ifdef USE_SHADOW_MULTIDRAW
++			shadow_draw_metadata.data[gl_DrawIDARB].uv_scale,
++#else
+ 			uv_scale,
++#endif
+ 			clip_position);
+ 
+ 	gl_Position = clip_position;
+--- /dev/null
++++ b/drivers/gles3/shadow_mesh_pool.h
+@@ -0,0 +1,181 @@
++#pragma once
++
++// Experimental raw shadow geometry pool. No vertex decoding or LOD regeneration.
++#include "core/os/os.h"
++#include "drivers/gles3/storage/mesh_storage.h"
++#include "drivers/gles3/storage/utilities.h"
++
++namespace GLES3 {
++class ShadowMeshPool {
++public:
++	struct Pool {
++		GLuint streams[2] = {};
++		uint32_t capacities[2] = {};
++		GLuint indices = 0;
++		uint32_t index_capacity = 0;
++		GLuint vao = 0;
++		uint32_t vertices = 0;
++		uint32_t index_bytes = 0;
++		bool compressed = false;
++		bool normals = false;
++		bool tangents = false;
++		bool dirty = true;
++		GLenum index_type = GL_UNSIGNED_SHORT;
++		void bind() {
++			glBindVertexArray(vao);
++			if (dirty) {
++				glBindBuffer(GL_ARRAY_BUFFER, streams[0]);
++				glEnableVertexAttribArray(0);
++				glVertexAttribPointer(0, compressed ? 4 : 3, compressed ? GL_UNSIGNED_SHORT : GL_FLOAT, compressed, compressed ? 8 : 12, nullptr);
++				if (normals) {
++					glBindBuffer(GL_ARRAY_BUFFER, streams[1]);
++					glEnableVertexAttribArray(1);
++					glVertexAttribPointer(1, compressed ? 2 : 4, GL_UNSIGNED_SHORT, GL_TRUE, compressed || !tangents ? 4 : 8, nullptr);
++				} else {
++					glDisableVertexAttribArray(1);
++				}
++				glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indices);
++				dirty = false;
++			}
++		}
++	};
++	struct Entry {
++		Pool *pool = nullptr;
++		int32_t base_vertex = 0;
++		Vector<uint32_t> first_indices;
++	};
++
++private:
++	static constexpr uint64_t BUDGET = 64 * 1024 * 1024;
++	uint64_t allocated = 0;
++	bool budget_reported = false;
++	HashMap<String, Pool *> pools;
++	HashMap<uint64_t, Entry> entries;
++
++	bool reserve(GLuint &r_buffer, uint32_t &r_capacity, uint64_t p_required) {
++		if (p_required <= r_capacity) {
++			return true;
++		}
++		uint64_t capacity = 256;
++		while (capacity < p_required && capacity < BUDGET) {
++			capacity *= 2;
++		}
++		// Include the old buffer in the peak allocation budget during a resize.
++		if (capacity < p_required || allocated + capacity > BUDGET) {
++			if (!budget_reported && OS::get_singleton()->get_environment("HARBORTOWN_SHADOW_MDI_PROBE") == "1") {
++				print_line(vformat("Shadow MDI pool budget fallback | allocated: %d | requested: %d | limit: %d", allocated, capacity, BUDGET));
++				budget_reported = true;
++			}
++			return false;
++		}
++		GLuint buffer = 0;
++		glGenBuffers(1, &buffer);
++		glBindBuffer(GL_COPY_WRITE_BUFFER, buffer);
++		Utilities::get_singleton()->buffer_allocate_data(GL_COPY_WRITE_BUFFER, buffer, capacity, nullptr, GL_STATIC_DRAW, "Experimental shadow pool");
++		GLint actual_size = 0;
++		glGetBufferParameteriv(GL_COPY_WRITE_BUFFER, GL_BUFFER_SIZE, &actual_size);
++		if (actual_size != int64_t(capacity)) {
++			Utilities::get_singleton()->buffer_free_data(buffer);
++			return false;
++		}
++		if (r_buffer) {
++			glBindBuffer(GL_COPY_READ_BUFFER, r_buffer);
++			glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, 0, 0, r_capacity);
++			Utilities::get_singleton()->buffer_free_data(r_buffer);
++		}
++		allocated += capacity - r_capacity;
++		r_buffer = buffer;
++		r_capacity = capacity;
++		return true;
++	}
++
++public:
++	bool get(Mesh::Surface *p_surface, uint64_t p_input_mask, Entry &r_entry) {
++		if (!p_surface->shadow_pool_version || !p_surface->vertex_count || !p_surface->index_count || !p_surface->vertex_buffer || !p_surface->index_buffer ||
++				(p_surface->format & (RSE::ARRAY_FLAG_USE_DYNAMIC_UPDATE | RSE::ARRAY_FLAG_USE_2D_VERTICES)) ||
++				(p_input_mask & ~(uint64_t(RSE::ARRAY_FORMAT_VERTEX | RSE::ARRAY_FORMAT_NORMAL)))) {
++			return false;
++		}
++		if (const Entry *cached = entries.getptr(p_surface->shadow_pool_version)) {
++			r_entry = *cached;
++			return true;
++		}
++		const bool compressed = p_surface->format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES;
++		const bool normals = p_input_mask & p_surface->format & RSE::ARRAY_FORMAT_NORMAL;
++		const bool tangents = p_surface->format & RSE::ARRAY_FORMAT_TANGENT;
++		const uint32_t position_stride = compressed ? 8 : 12;
++		const uint32_t normal_stride = compressed || !tangents ? 4 : 8;
++		const uint64_t position_bytes = uint64_t(position_stride) * p_surface->vertex_count;
++		const uint64_t normal_bytes = normals ? uint64_t(normal_stride) * p_surface->vertex_count + (!compressed && !tangents ? 4 : 0) : 0;
++		if (position_bytes + normal_bytes > p_surface->vertex_buffer_size) {
++			return false;
++		}
++		const GLenum index_type = p_surface->vertex_count <= 65536 ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT;
++		const uint32_t index_size = index_type == GL_UNSIGNED_SHORT ? 2 : 4;
++		const String key = vformat("%d/%d/%d", p_surface->format, p_input_mask, uint32_t(index_type));
++		Pool **found = pools.getptr(key);
++		Pool *pool;
++		if (!found) {
++			pool = memnew(Pool);
++			pool->compressed = compressed;
++			pool->normals = normals;
++			pool->tangents = tangents;
++			pool->index_type = index_type;
++			glGenVertexArrays(1, &pool->vao);
++			pools.insert(key, pool);
++		} else {
++			pool = *found;
++		}
++		uint64_t index_bytes = p_surface->index_buffer_size;
++		for (uint32_t lod = 0; lod < p_surface->lod_count; lod++) {
++			index_bytes += p_surface->lods[lod].index_buffer_size;
++		}
++		const uint64_t end_vertex = uint64_t(pool->vertices) + p_surface->vertex_count + 1; // Preserve native normal tail in a guard row.
++		if (end_vertex >= INT32_MAX || !reserve(pool->streams[0], pool->capacities[0], end_vertex * position_stride) ||
++				(normals && !reserve(pool->streams[1], pool->capacities[1], end_vertex * normal_stride)) ||
++				!reserve(pool->indices, pool->index_capacity, uint64_t(pool->index_bytes) + index_bytes)) {
++			pool->dirty = true;
++			return false;
++		}
++		pool->dirty = true;
++		glBindBuffer(GL_COPY_READ_BUFFER, p_surface->vertex_buffer);
++		glBindBuffer(GL_COPY_WRITE_BUFFER, pool->streams[0]);
++		glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, 0, uint64_t(pool->vertices) * position_stride, position_bytes);
++		if (normals) {
++			glBindBuffer(GL_COPY_WRITE_BUFFER, pool->streams[1]);
++			glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, position_bytes, uint64_t(pool->vertices) * normal_stride, normal_bytes);
++		}
++		Entry entry;
++		entry.pool = pool;
++		entry.base_vertex = pool->vertices;
++		entry.first_indices.resize(p_surface->lod_count + 1);
++		uint32_t offset = pool->index_bytes;
++		glBindBuffer(GL_COPY_WRITE_BUFFER, pool->indices);
++		for (uint32_t lod = 0; lod <= p_surface->lod_count; lod++) {
++			const GLuint source = lod ? p_surface->lods[lod - 1].index_buffer : p_surface->index_buffer;
++			const uint32_t bytes = lod ? p_surface->lods[lod - 1].index_buffer_size : p_surface->index_buffer_size;
++			entry.first_indices.write[lod] = offset / index_size;
++			glBindBuffer(GL_COPY_READ_BUFFER, source);
++			glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, 0, offset, bytes);
++			offset += bytes;
++		}
++		pool->vertices = end_vertex;
++		pool->index_bytes = offset;
++		entries.insert(p_surface->shadow_pool_version, entry);
++		r_entry = entry;
++		return true;
++	}
++
++	~ShadowMeshPool() {
++		for (const KeyValue<String, Pool *> &item : pools) {
++			Pool *pool = item.value;
++			for (GLuint buffer : pool->streams) {
++				if (buffer) { Utilities::get_singleton()->buffer_free_data(buffer); }
++			}
++			if (pool->indices) { Utilities::get_singleton()->buffer_free_data(pool->indices); }
++			glDeleteVertexArrays(1, &pool->vao);
++			memdelete(pool);
++		}
++	}
++};
++} // namespace GLES3

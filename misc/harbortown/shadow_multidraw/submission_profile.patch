@@ -1,0 +1,117 @@
+--- a/drivers/gles3/rasterizer_scene_gles3.cpp
++++ b/drivers/gles3/rasterizer_scene_gles3.cpp
+@@ -3253,8 +3253,48 @@
+ 	glBindTexture(GL_TEXTURE_2D, 0);
+ }
+ 
++namespace {
++struct ShadowSubmissionProfile {
++	bool enabled = OS::get_singleton()->get_environment("HARBORTOWN_SHADOW_SUBMISSION_PROFILE") == "1";
++	uint64_t frame = UINT64_MAX;
++	uint64_t loop_us = 0, attempt_us = 0, prepare_us = 0, bind_us = 0, upload_us = 0, submit_us = 0;
++	uint64_t attempts = 0, groups = 0, commands = 0, resets = 0, harmless = 0;
++	void begin() {
++		if (!enabled) { return; }
++		uint64_t now = RSG::rasterizer->get_frame_number();
++		if (now == frame) { return; }
++		if (frame != UINT64_MAX) {
++			print_line(vformat("Shadow submission profile | frame=%d loop_us=%d attempt_us=%d prepare_us=%d bind_us=%d upload_us=%d submit_us=%d attempts=%d groups=%d commands=%d resets=%d harmless=%d", frame, loop_us, attempt_us, prepare_us, bind_us, upload_us, submit_us, attempts, groups, commands, resets, harmless));
++		}
++		frame = now;
++		loop_us = attempt_us = prepare_us = bind_us = upload_us = submit_us = 0;
++		attempts = groups = commands = resets = harmless = 0;
++	}
++};
++ShadowSubmissionProfile &shadow_submission_profile() { static ShadowSubmissionProfile profile; return profile; }
++struct ShadowSubmissionTimer {
++	uint64_t *total;
++	uint64_t start;
++	ShadowSubmissionTimer(uint64_t *p_total) : total(p_total), start(p_total ? OS::get_singleton()->get_ticks_usec() : 0) {}
++	~ShadowSubmissionTimer() { if (total) { *total += OS::get_singleton()->get_ticks_usec() - start; } }
++};
++struct ShadowListTimer {
++	ShadowSubmissionTimer timer;
++	static uint64_t *start(bool shadow) {
++		if (!shadow) { return nullptr; }
++		auto &profile = shadow_submission_profile();
++		profile.begin();
++		return profile.enabled ? &profile.loop_us : nullptr;
++	}
++	ShadowListTimer(bool shadow) : timer(start(shadow)) {}
++};
++}
++
+ uint32_t RasterizerSceneGLES3::_try_shadow_multidraw(RenderListParameters *p_params, const RenderDataGLES3 *p_render_data, uint32_t p_from, uint32_t p_to, uint32_t &r_resume, bool &r_state_changed) {
+ 	r_state_changed = false;
++	auto &profile = shadow_submission_profile();
++	ShadowSubmissionTimer attempt_timer(profile.enabled ? &profile.attempt_us : nullptr);
++	if (profile.enabled) { profile.attempts++; }
+ 	r_resume = p_from + 1;
+ #ifdef GLAD_ENABLED
+ 	if (!GLES3::Config::get_singleton()->shadow_multidraw_supported || p_render_data->view_count != 1 || p_params->force_wireframe || get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_DISABLED) {
+@@ -3288,6 +3328,7 @@
+ 	Command commands[128] = {};
+ 	DrawData metadata[128] = {};
+ 	GLES3::ShadowMeshPool::Pool *pool = nullptr;
++	uint64_t stage_start = profile.enabled ? OS::get_singleton()->get_ticks_usec() : 0;
+ 	for (uint32_t j = 0; j < run; j++) {
+ 		GeometryInstanceSurface *s = p_params->elements[p_from + j];
+ 		GLES3::Mesh::Surface *m = reinterpret_cast<GLES3::Mesh::Surface *>(s->surface_shadow);
+@@ -3310,6 +3351,7 @@
+ 		}
+ 		for (uint32_t axis = 0; axis < 4; axis++) { metadata[j].uv_scale[axis] = compressed ? original->uv_scale[axis] : 0.0f; }
+ 	}
++	if (profile.enabled) { uint64_t now = OS::get_singleton()->get_ticks_usec(); profile.prepare_us += now - stage_start; stage_start = now; }
+ 	GLES3::MaterialStorage *materials = GLES3::MaterialStorage::get_singleton();
+ 	const uint64_t spec = p_params->spec_constant_base_flags | SceneShaderGLES3::USE_SHADOW_MULTIDRAW;
+ 	const auto variant = SceneShaderGLES3::MODE_DEPTH;
+@@ -3327,6 +3369,7 @@
+ 		glBindBuffer(GL_DRAW_INDIRECT_BUFFER, shadow_mdi_commands);
+ 		GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_DRAW_INDIRECT_BUFFER, shadow_mdi_commands, sizeof(commands), nullptr, GL_STREAM_DRAW, "Experimental shadow commands");
+ 	}
++	if (profile.enabled) { uint64_t now = OS::get_singleton()->get_ticks_usec(); profile.bind_us += now - stage_start; stage_start = now; }
+ 	glBindBuffer(GL_UNIFORM_BUFFER, shadow_mdi_metadata);
+ 	glBufferData(GL_UNIFORM_BUFFER, sizeof(metadata), nullptr, GL_STREAM_DRAW);
+ 	glBufferSubData(GL_UNIFORM_BUFFER, 0, run * sizeof(DrawData), metadata);
+@@ -3334,6 +3377,7 @@
+ 	glBindBuffer(GL_DRAW_INDIRECT_BUFFER, shadow_mdi_commands);
+ 	glBufferData(GL_DRAW_INDIRECT_BUFFER, sizeof(commands), nullptr, GL_STREAM_DRAW);
+ 	glBufferSubData(GL_DRAW_INDIRECT_BUFFER, 0, run * sizeof(Command), commands);
++	if (profile.enabled) { uint64_t now = OS::get_singleton()->get_ticks_usec(); profile.upload_us += now - stage_start; stage_start = now; }
+ 	scene_state.set_gl_depth_func(GL_GEQUAL);
+ 	scene_state.enable_gl_stencil_test(false);
+ 	RSE::CullMode cull = shader->cull_mode;
+@@ -3351,6 +3395,7 @@
+ 	glBindVertexArray(0);
+ 	static bool reported = false;
+ 	if (!reported) { print_line(vformat("Shadow MDI submitted first batch | commands: %d", run)); reported = true; }
++	if (profile.enabled) { profile.submit_us += OS::get_singleton()->get_ticks_usec() - stage_start; profile.groups++; profile.commands += run; }
+ 	return run;
+ #else
+ 	return 0;
+@@ -3359,6 +3404,7 @@
+ 
+ template <PassMode p_pass_mode>
+ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params, const RenderDataGLES3 *p_render_data, uint32_t p_from_element, uint32_t p_to_element, bool p_alpha_pass) {
++	ShadowListTimer shadow_list_timer(p_pass_mode == PASS_MODE_SHADOW);
+ 	GLES3::MeshStorage *mesh_storage = GLES3::MeshStorage::get_singleton();
+ 	GLES3::ParticlesStorage *particles_storage = GLES3::ParticlesStorage::get_singleton();
+ 	GLES3::MaterialStorage *material_storage = GLES3::MaterialStorage::get_singleton();
+@@ -3455,12 +3501,16 @@
+ 			if (shadow_mdi_enabled && config->shadow_multidraw_supported && i >= shadow_mdi_resume) {
+ 				bool state_changed = false;
+ 				uint32_t consumed = _try_shadow_multidraw(p_params, p_render_data, i, p_to_element, shadow_mdi_resume, state_changed);
++				static const bool keep_state = OS::get_singleton()->get_environment("HARBORTOWN_SHADOW_KEEP_STATE") != "0";
++				auto &profile = shadow_submission_profile();
++				if (profile.enabled && !state_changed) { profile.harmless++; }
+ 				// Eligibility-only rejection leaves the draw loop's cached GL state valid.
+-				if (state_changed) {
++				if (state_changed || !keep_state) {
+ 					prev_vertex_array_gl = prev_index_array_gl = 0;
+ 					prev_shader = nullptr;
+ 					prev_material_data = nullptr;
+ 					prev_inst = nullptr;
++					if (profile.enabled) { profile.resets++; }
+ 				}
+ 				if (consumed) { i += consumed - 1; continue; }
+ 			}
