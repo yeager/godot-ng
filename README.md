@@ -18,19 +18,26 @@ The following changes are present in this repository. Implemented functionality 
 
 Godot's existing upstream features remain part of the engine; this table identifies fork-specific work. A higher resource ceiling, an exposed enum or an optional SDK integration does not establish a general performance improvement. Claims must name the workload, renderer, hardware, driver and measurement method. There is no verified universal speedup over upstream Godot or a verified RTX 4060 performance gain.
 
-## Experimental branches
+## Archived experiments
 
-These branches preserve independent experiments against different engine revisions. They overlap in the renderer. Test each against its own baseline before combining changes or updating the game’s engine pin.
+Development happens on [main](https://github.com/yeager/godot-ng/tree/main). Send patches against that branch. The [archive tags](https://github.com/yeager/godot-ng/tags) preserve earlier work, including the Linux RTX, motion vector, DLSS and custom upscaler prototypes. Each tag uses the prefix `archive/` followed by the former branch name.
 
-| Branch | What to review |
+The snapshots below use different engine revisions and overlap in the renderer. Compare each with its own baseline before adopting a change. To inspect an experiment in a separate directory without creating a branch, run
+
+```sh
+git fetch origin --tags
+git worktree add --detach ../godot-ng-lights refs/tags/archive/codex/stable-local-light-selection
+```
+
+| Snapshot | What to review |
 | --- | --- |
-| [Local lights and moving objects](https://github.com/yeager/godot-ng/tree/codex/stable-local-light-selection/misc/harbortown) | Deterministic OpenGL light selection across camera passes, shader caching, particle updates, UV2 material readiness and moving-object BVH updates. The Linux Vulkan build with the NVIDIA SDK exercised the non-RTX fallback. RTX execution remains unverified. |
-| [Rendering and I/O profiling](https://github.com/yeager/godot-ng/tree/codex/render-profiling/misc/harbortown) | Scene update counters, mesh bounds, OpenGL binary caching and Windows cache replacement tests. The notes include rejected experiments. |
-| [Renderer diagnostics](https://github.com/yeager/godot-ng/tree/codex/render-diagnostics/misc/harbortown) | Reproduction projects and candidate patches for transparency ordering, instance pairing and shadow submission, plus checks for sky cleanup and missing glyphs. |
+| [Local lights and moving objects](https://github.com/yeager/godot-ng/tree/0b6d218ae7113c6e31c503cf7857d89dbd13c167/misc/harbortown) | Deterministic OpenGL light selection across camera passes, shader caching, particle updates, UV2 material readiness and moving-object BVH updates. The Linux Vulkan build with the NVIDIA SDK exercised the non-RTX fallback. RTX execution remains unverified. |
+| [Rendering and I/O profiling](https://github.com/yeager/godot-ng/tree/7165095c6642db631589857d404b22e588af982a/misc/harbortown) | Scene update counters, mesh bounds, OpenGL binary caching and Windows cache replacement tests. The notes include rejected experiments. |
+| [Renderer diagnostics](https://github.com/yeager/godot-ng/tree/dcdd5e3f9efa02e1878cfe348bce14ea2ab6c678/misc/harbortown) | Reproduction projects and candidate patches for transparency ordering, instance pairing and shadow submission, plus checks for sky cleanup and missing glyphs. |
 
 ### How to interpret the driving tests
 
-In the [moving-object comparison](https://github.com/yeager/godot-ng/blob/codex/stable-local-light-selection/misc/harbortown/BVH_MOTION.md), 310 of 360 paired frames were faster with a preloaded shader cache. The first pair’s 99th-percentile frame time rose from 64.64 to 69.12 ms, so the slowest frames still need attention. Fresh-profile runs gave mixed results. Both builds were local Linux development builds. A Windows test on an RTX 4060 is still needed.
+In the [moving-object comparison](https://github.com/yeager/godot-ng/blob/0b6d218ae7113c6e31c503cf7857d89dbd13c167/misc/harbortown/BVH_MOTION.md), 310 of 360 paired frames were faster with a preloaded shader cache. The first pair’s 99th-percentile frame time rose from 64.64 to 69.12 ms, so the slowest frames still need attention. Fresh-profile runs gave mixed results. Both builds were local Linux development builds. A Windows test on an RTX 4060 is still needed.
 
 ## Open AI and contribution policy
 
