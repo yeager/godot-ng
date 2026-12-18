@@ -18,11 +18,19 @@ The following changes are present in this repository. Implemented functionality 
 
 Godot's existing upstream features remain part of the engine; this table identifies fork-specific work. A higher resource ceiling, an exposed enum or an optional SDK integration does not establish a general performance improvement. Claims must name the workload, renderer, hardware, driver and measurement method. There is no verified universal speedup over upstream Godot or a verified RTX 4060 performance gain.
 
-### Work in progress, not shipped changes
+## Experimental branches
 
-As of December 16, 2026, local work includes **deterministic OpenGL local-light selection** and isolation between camera render passes. Minimal light-budget and multi-camera controls are being used to investigate changing illumination after geometry is hidden and restored. The candidate is still being built and tested; it has not been merged into the default branch, installed as the game's engine or validated for a performance gain.
+These branches preserve independent experiments against different engine revisions. They overlap in the renderer. Test each against its own baseline before combining changes or updating the game’s engine pin.
 
-Other local profiling and renderer experiments are not automatically features of this branch. They must be reviewed, tested and documented before being described as available or enabled.
+| Branch | What to review |
+| --- | --- |
+| [Local lights and moving objects](https://github.com/yeager/godot-ng/tree/codex/stable-local-light-selection/misc/harbortown) | Deterministic OpenGL light selection across camera passes, shader caching, particle updates, UV2 material readiness and moving-object BVH updates. The Linux Vulkan build with the NVIDIA SDK exercised the non-RTX fallback. RTX execution remains unverified. |
+| [Rendering and I/O profiling](https://github.com/yeager/godot-ng/tree/codex/render-profiling/misc/harbortown) | Scene update counters, mesh bounds, OpenGL binary caching and Windows cache replacement tests. The notes include rejected experiments. |
+| [Renderer diagnostics](https://github.com/yeager/godot-ng/tree/codex/render-diagnostics/misc/harbortown) | Reproduction projects and candidate patches for transparency ordering, instance pairing and shadow submission, plus checks for sky cleanup and missing glyphs. |
+
+### How to interpret the driving tests
+
+In the [moving-object comparison](https://github.com/yeager/godot-ng/blob/codex/stable-local-light-selection/misc/harbortown/BVH_MOTION.md), 310 of 360 paired frames were faster with a preloaded shader cache. The first pair’s 99th-percentile frame time rose from 64.64 to 69.12 ms, so the slowest frames still need attention. Fresh-profile runs gave mixed results. Both builds were local Linux development builds. A Windows test on an RTX 4060 is still needed.
 
 ## Open AI and contribution policy
 
