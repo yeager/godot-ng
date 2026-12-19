@@ -5283,11 +5283,12 @@ void WaylandThread::window_request_attention(DisplayServerEnums::WindowID p_wind
 	WindowState &ws = windows[p_window_id];
 	SeatState *ss = wl_seat_get_seat_state(wl_seat_current);
 
-	uint32_t last_serial = MAX(MAX(ss->pointer_data.button_serial, ss->last_key_pressed_serial), ss->pointer_enter_serial);
+	uint32_t last_serial = 0;
 
-	// Try to find a reasonable requesting surface
+	// Try to find a reasonable requesting surface. A compositor may have no input seat.
 	WindowState *focused_window = nullptr;
 	if (ss) {
+		last_serial = MAX(MAX(ss->pointer_data.button_serial, ss->last_key_pressed_serial), ss->pointer_enter_serial);
 		if (ss->focused_id != DisplayServerEnums::INVALID_WINDOW_ID) {
 			focused_window = window_get_state(ss->focused_id);
 		}
@@ -5309,7 +5310,7 @@ void WaylandThread::window_request_attention(DisplayServerEnums::WindowID p_wind
 		// Window attention requests are done through the XDG activation protocol.
 		ws.pending_xdg_activation_token = xdg_activation_v1_get_activation_token(registry.xdg_activation);
 		// Set additional data on activation token when we want strong attention
-		if (p_hint_strong_focus) {
+		if (p_hint_strong_focus && ss) {
 			xdg_activation_token_v1_set_serial(ws.pending_xdg_activation_token, last_serial, wl_seat_current);
 			if (focused_window) {
 				xdg_activation_token_v1_set_surface(ws.pending_xdg_activation_token, focused_window->wl_surface);
