@@ -11,3 +11,25 @@ The engine was compiled locally from clean `a92cc804c2` with SCons `platform=win
 The engine's pinned Windows NVIDIA SDK downloaded and passed its per-file checksum check, but the supported DLSS Windows build explicitly requires MSVC. Therefore this MinGW diagnostic excludes production Vulkan/D3D12/ANGLE/AccessKit capability and cannot become the matched Windows export template. A local Wine 10 installation was attempted without system packages. Wine could not initialize even the separate minimal PE probe (`kernel32.dll`, status `c0000135`); Godot's Windows runtime behavior was not tested. No Windows FPS claim is possible. Wine and its dependencies are under `~/.local/opt/harbortown-wine`; the isolated prefixes and logs are under `~/.cache/harbortown-wine-prefix*` and `~/.cache/harbortown-mingw-debs/`.
 
 Next: keep using the pinned editor for game development. For an engine adoption, build and verify matching Windows/macOS templates and the Linux editor/templates from one exact source revision, then update the game's manifest and run platform checks. The separate render thread must remain off in the current pinned game build.
+
+## User-local Wine bootstrap and PE smoke test — 2026-12-19
+
+The Wine failure above was traced further on the same AMD workstation. `strace` showed the Wine client opening `usr/share/wine/nls/l_intl.nls`, while its `wineserver` looked under an additional `usr/share/wine/wine/nls/` directory. A user-local `wine/nls -> ../nls` symlink made server initialization proceed. Wine's PE `user32.dll` then needed `zlib1.dll`; the x86_64 DLL already supplied by the extracted MinGW package was copied into a fresh Wine prefix's `drive_c/windows/system32/`. Nothing was installed system-wide. The separate minimal MinGW PE program exited 0 in that prefix. This is a repaired local Wine harness, not a native Windows environment.
+
+With that prefix and `WINEDLLPATH` set to the extracted Wine library directory, the unchanged cross-built Godot NG `template_debug` GUI PE above printed `4.8.stable.custom_build.a92cc804c` from `--headless --version`. The game's `tests/weather_transition.gd` reached its final weather checks and exited 0 under Wine with `--headless --text-driver Dummy`, without `ERROR:`, `SCRIPT ERROR` or `WARNING:` lines. Without the Dummy text driver it reached the same checks but logged repeated invalid font-RID errors, so that invocation is not a clean gate.
+
+The graphical `tests/render_thread_atlas.gd` completed once in safe mode (300 drawn frames) and four times with `--render-thread separate` (317, 308, 309 and 316 drawn frames) using the OpenGL Compatibility renderer. Every graphical run logged `CreateDispatcherQueueController failed with error 0x80004001`; the separate runs also logged Godot's experimental-thread warning and an SDR-white-level warning. The same WinRT error in safe mode identifies a Wine platform limitation, but under the project's runtime-error rule these are **diagnostics, not clean graphical passes**. They support only that this local PE reached the atlas test's end under Wine without crashing. The built PE still omits production Vulkan/D3D12/ANGLE/AccessKit and NVIDIA SDK features. No matched engine package, Windows-native functionality, RTX 4060 performance or Windows FPS gain is verified; the game pin and safe render-thread default remain unchanged.
+
+Reproduction notes for the extracted user-local paths:
+
+```sh
+wine_root="$HOME/.local/opt/harbortown-wine"
+mkdir -p "$wine_root/usr/share/wine/wine"
+ln -sfn ../nls "$wine_root/usr/share/wine/wine/nls"
+export WINEDLLPATH="$wine_root/usr/lib/x86_64-linux-gnu/wine"
+export WINEPREFIX="$HOME/.cache/harbortown-wine-prefix-strace4"
+cp "$wine_root/usr/x86_64-w64-mingw32/lib/zlib1.dll" "$WINEPREFIX/drive_c/windows/system32/zlib1.dll"
+"$wine_root/usr/lib/x86_64-linux-gnu/wine/wine" bin/godot.windows.template_debug.x86_64.exe --headless --version
+```
+
+Initialize the prefix by running the same Wine binary with the minimal PE probe before copying `zlib1.dll`. Private traces and test logs are under `~/.cache/harbortown-mingw-debs/wine-path*.strace`, `godot-wine-*.log` and `~/.cache/harbortown-wine-prefix-strace4/`.
