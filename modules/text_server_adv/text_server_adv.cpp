@@ -39,6 +39,7 @@
 #include "core/os/os.h"
 #include "core/string/translation_server.h"
 #include "scene/resources/image_texture.h"
+#include "servers/rendering/rendering_server.h"
 
 #include "modules/modules_enabled.gen.h" // For freetype, msdfgen, svg.
 
@@ -3822,6 +3823,10 @@ RID TextServerAdvanced::_font_get_glyph_texture_rid(const RID &p_font_rid, const
 				img = tex.image->duplicate();
 				img->generate_mipmaps();
 			}
+			if (img == tex.image && !RenderingServer::get_singleton()->is_on_render_thread()) {
+				// The render command can outlive glyph writes to the atlas.
+				img = img->duplicate();
+			}
 			if (tex.texture.is_null()) {
 				tex.texture = ImageTexture::create_from_image(img);
 			} else {
@@ -3871,6 +3876,10 @@ Size2 TextServerAdvanced::_font_get_glyph_texture_size(const RID &p_font_rid, co
 			if (fd->mipmaps && !img->has_mipmaps()) {
 				img = tex.image->duplicate();
 				img->generate_mipmaps();
+			}
+			if (img == tex.image && !RenderingServer::get_singleton()->is_on_render_thread()) {
+				// The render command can outlive glyph writes to the atlas.
+				img = img->duplicate();
 			}
 			if (tex.texture.is_null()) {
 				tex.texture = ImageTexture::create_from_image(img);
@@ -4348,6 +4357,10 @@ void TextServerAdvanced::_font_draw_glyph(const RID &p_font_rid, const RID &p_ca
 					img = tex.image->duplicate();
 					img->generate_mipmaps();
 				}
+				if (img == tex.image && !RenderingServer::get_singleton()->is_on_render_thread()) {
+					// The render command can outlive glyph writes to the atlas.
+					img = img->duplicate();
+				}
 				if (tex.texture.is_null()) {
 					tex.texture = ImageTexture::create_from_image(img);
 				} else {
@@ -4486,6 +4499,10 @@ void TextServerAdvanced::_font_draw_glyph_outline(const RID &p_font_rid, const R
 				if (fd->mipmaps && !img->has_mipmaps()) {
 					img = tex.image->duplicate();
 					img->generate_mipmaps();
+				}
+				if (img == tex.image && !RenderingServer::get_singleton()->is_on_render_thread()) {
+					// The render command can outlive glyph writes to the atlas.
+					img = img->duplicate();
 				}
 				if (tex.texture.is_null()) {
 					tex.texture = ImageTexture::create_from_image(img);
