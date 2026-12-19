@@ -33,3 +33,7 @@ cp "$wine_root/usr/x86_64-w64-mingw32/lib/zlib1.dll" "$WINEPREFIX/drive_c/window
 ```
 
 Initialize the prefix by running the same Wine binary with the minimal PE probe before copying `zlib1.dll`. Private traces and test logs are under `~/.cache/harbortown-mingw-debs/wine-path*.strace`, `godot-wine-*.log` and `~/.cache/harbortown-wine-prefix-strace4/`.
+
+## Linux no-SDK editor link — 2026-12-19
+
+A full local Linux editor rebuild using `scons platform=linuxbsd target=editor arch=x86_64 vulkan=no accesskit=no debug_symbols=no lto=none -j16` exposed the same static archive ordering problem as the MinGW build: `libdrivers` was linked before `libservers`, and the NGX no-SDK stub in the former archive was not pulled when the latter referenced it. The resulting link had unresolved `NGXDLSS` methods. The direct stub object rule now covers Linux builds without an NGX SDK as well as Windows builds without an SDK. A full rebuild from the changed rule exited 0; after removing temporary renderer instrumentation, an incremental rebuild also exited 0 and the resulting editor reported `4.8.stable.custom_build.2101d3dd7`. The game's `tests/weather_transition.gd` passed headless with exit 0 and no error or warning lines using that local editor. This verifies the no-SDK Linux link and smoke test, not the game's pinned engine package or any FPS improvement. Logs: `~/.cache/harbortown-pair-diagnostic-build.log`, `harbortown-pair-diagnostic-build2.log`, `harbortown-ngx-linux-build.log`, and `harbortown-ngx-linux-weather.log`.
