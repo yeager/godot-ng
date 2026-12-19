@@ -23,4 +23,9 @@ if env["ngx_sdk_path"]:
         raise ValueError(f"Missing NVIDIA NGX SDK library: {library}")
     env.Append(LIBS=[env.File(str(library))])
 
-backend.add_source_files(env.drivers_sources, "*.cpp")
+if env["platform"] == "windows" and not env.msvc and not env["ngx_sdk_path"]:
+    # The MinGW link lists libdrivers before libservers. Link the no-SDK stub
+    # directly so later rendering-server references resolve without SDK libs.
+    env.Append(LIBS=[backend.Object("ngx_dlss.cpp")])
+else:
+    backend.add_source_files(env.drivers_sources, "*.cpp")
