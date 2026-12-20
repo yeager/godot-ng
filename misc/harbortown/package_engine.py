@@ -1,12 +1,13 @@
-#!/usr/bin/env python3
 """Assemble matched editor/templates and checksums from CI build artifacts."""
+
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import zipfile
+from pathlib import Path
+from typing import Any
 
 from dlss_sdk import verify_staged_runtime
 from windows_runtime import verify as verify_windows_runtime
@@ -79,22 +80,35 @@ for archive_path in out.iterdir():
     with zipfile.ZipFile(archive_path) as archive:
         assert all(not n.startswith("/") and ".." not in Path(n).parts for n in archive.namelist())
         assert archive.testzip() is None
-manifest = {"repository": "yeager/godot-ng", "source_revision": source,
-            "template_version": version, "assets": {}}
-manifest["upstream"] = {"repository": "godotengine/godot", "tag": "4.8-stable",
-                        "source_revision": "6b1d9928daae3867beddb1110a99468b4b09cf34"}
+manifest: dict[str, Any] = {
+    "repository": "yeager/godot-ng",
+    "source_revision": source,
+    "template_version": version,
+    "assets": {},
+}
+manifest["upstream"] = {
+    "repository": "godotengine/godot",
+    "tag": "4.8-stable",
+    "source_revision": "6b1d9928daae3867beddb1110a99468b4b09cf34",
+}
 manifest["windows_runtime"] = json.loads(windows_provenance.read_text())
 sdk = json.loads(Path("misc/harbortown/dlss_sdk.json").read_text())
 manifest["dlss"] = {
-    "sdk_revision": sdk["revision"], "super_resolution": True,
-    "frame_generation": False, "ray_reconstruction": False,
+    "sdk_revision": sdk["revision"],
+    "super_resolution": True,
+    "frame_generation": False,
+    "ray_reconstruction": False,
     "linux_editor_files": [file.name for file in runtimes["linuxbsd"]],
     "runtime_files": {platform: [file.name for file in files] for platform, files in runtimes.items()},
 }
 for file in sorted(out.iterdir()):
-    manifest["assets"][file.name] = {"sha256": hashlib.sha256(file.read_bytes()).hexdigest(),
-                                    "size": file.stat().st_size}
+    manifest["assets"][file.name] = {
+        "sha256": hashlib.sha256(file.read_bytes()).hexdigest(),
+        "size": file.stat().st_size,
+    }
 (out / "engine-build.json").write_text(json.dumps(manifest, indent=2) + "\n")
-(out / "SHA256SUMS").write_text("".join(
-    hashlib.sha256(p.read_bytes()).hexdigest() + "  " + p.name + "\n"
-    for p in sorted(out.iterdir()) if p.is_file()))
+(out / "SHA256SUMS").write_text(
+    "".join(
+        hashlib.sha256(p.read_bytes()).hexdigest() + "  " + p.name + "\n" for p in sorted(out.iterdir()) if p.is_file()
+    )
+)

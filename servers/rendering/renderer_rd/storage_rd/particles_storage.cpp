@@ -1649,14 +1649,14 @@ void ParticlesStorage::update_particles() {
 				}
 				particles->frame_remainder = MAX(0.0, particles->simulation_elapsed - particles->simulation_completed_steps * frame_time);
 			} else {
-			todo = particles->frame_remainder + delta * time_scale;
+				todo = particles->frame_remainder + delta * time_scale;
 
-			while (todo >= frame_time || particles->clear) {
-				_particles_process(particles, frame_time);
-				todo -= frame_time;
-			}
+				while (todo >= frame_time || particles->clear) {
+					_particles_process(particles, frame_time);
+					todo -= frame_time;
+				}
 
-			particles->frame_remainder = todo;
+				particles->frame_remainder = todo;
 			}
 		} else {
 			_particles_process(particles, RendererCompositorRD::get_singleton()->get_frame_delta_time() * time_scale);
