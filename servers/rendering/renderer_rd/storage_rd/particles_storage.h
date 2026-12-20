@@ -233,6 +233,10 @@ private:
 		bool interpolate = true;
 		bool fractional_delta = false;
 		double frame_remainder = 0;
+		double simulation_time = -1.0;
+		double simulation_previous_time = -1.0;
+		double simulation_elapsed = 0.0;
+		uint64_t simulation_completed_steps = 0;
 		real_t collision_base_size = 0.01;
 
 		uint32_t instance_motion_vectors_current_offset = 0;
@@ -461,6 +465,7 @@ public:
 	virtual void particles_set_randomness_ratio(RID p_particles, real_t p_ratio) override;
 	virtual void particles_set_custom_aabb(RID p_particles, const AABB &p_aabb) override;
 	virtual void particles_set_speed_scale(RID p_particles, double p_scale) override;
+	virtual void particles_set_simulation_time(RID p_particles, double p_time) override;
 	virtual void particles_set_use_local_coordinates(RID p_particles, bool p_enable) override;
 	virtual void particles_set_process_material(RID p_particles, RID p_material) override;
 	virtual RID particles_get_process_material(RID p_particles) const override;

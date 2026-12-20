@@ -1765,6 +1765,67 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 	r_directional_shadow_count = 0;
 
 	int num_lights = lights.size();
+	using LightSort = InstanceSort<GLES3::LightInstance>;
+	auto worse_light = [](const LightSort &a, const LightSort &b) -> bool {
+		if (a.depth != b.depth) {
+			return a.depth > b.depth;
+		}
+		const Vector3 &pa = a.instance->transform.origin;
+		const Vector3 &pb = b.instance->transform.origin;
+		if (pa.x != pb.x) {
+			return pa.x > pb.x;
+		}
+		if (pa.y != pb.y) {
+			return pa.y > pb.y;
+		}
+		if (pa.z != pb.z) {
+			return pa.z > pb.z;
+		}
+		return a.instance->light.get_id() > b.instance->light.get_id();
+	};
+	auto keep_nearest = [&](LightSort *heap, uint32_t &count, GLES3::LightInstance *light, real_t depth) -> bool {
+		const uint32_t capacity = config->max_renderable_lights;
+		if (capacity == 0) {
+			return false;
+		}
+		LightSort candidate;
+		candidate.instance = light;
+		candidate.depth = depth;
+		if (count < capacity) {
+			uint32_t pos = count++;
+			heap[pos] = candidate;
+			while (pos > 0) {
+				uint32_t parent = (pos - 1) / 2;
+				if (!worse_light(heap[pos], heap[parent])) {
+					break;
+				}
+				LightSort temp = heap[parent];
+				heap[parent] = heap[pos];
+				heap[pos] = temp;
+				pos = parent;
+			}
+			return true;
+		}
+		if (!worse_light(heap[0], candidate)) {
+			return false;
+		}
+		heap[0] = candidate;
+		uint32_t pos = 0;
+		while (2 * pos + 1 < count) {
+			uint32_t child = 2 * pos + 1;
+			if (child + 1 < count && worse_light(heap[child + 1], heap[child])) {
+				child++;
+			}
+			if (!worse_light(heap[child], heap[pos])) {
+				break;
+			}
+			LightSort temp = heap[pos];
+			heap[pos] = heap[child];
+			heap[child] = temp;
+			pos = child;
+		}
+		return true;
+	};
 
 	for (int i = 0; i < num_lights; i++) {
 		GLES3::LightInstance *li = GLES3::LightStorage::get_singleton()->get_light_instance(lights[i]);
@@ -1876,10 +1937,6 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 				r_directional_light_count++;
 			} break;
 			case RSE::LIGHT_OMNI: {
-				if (r_omni_light_count >= (uint32_t)config->max_renderable_lights) {
-					continue;
-				}
-
 				const real_t distance = p_render_data->cam_transform.origin.distance_to(li->transform.origin);
 
 				if (light_storage->light_is_distance_fade_enabled(li->light)) {
@@ -1894,15 +1951,11 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 					}
 				}
 
-				scene_state.omni_light_sort[r_omni_light_count].instance = li;
-				scene_state.omni_light_sort[r_omni_light_count].depth = distance;
-				r_omni_light_count++;
+				if (!keep_nearest(scene_state.omni_light_sort, r_omni_light_count, li, distance)) {
+					continue;
+				}
 			} break;
 			case RSE::LIGHT_SPOT: {
-				if (r_spot_light_count >= (uint32_t)config->max_renderable_lights) {
-					continue;
-				}
-
 				const real_t distance = p_render_data->cam_transform.origin.distance_to(li->transform.origin);
 
 				if (light_storage->light_is_distance_fade_enabled(li->light)) {
@@ -1917,15 +1970,11 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 					}
 				}
 
-				scene_state.spot_light_sort[r_spot_light_count].instance = li;
-				scene_state.spot_light_sort[r_spot_light_count].depth = distance;
-				r_spot_light_count++;
+				if (!keep_nearest(scene_state.spot_light_sort, r_spot_light_count, li, distance)) {
+					continue;
+				}
 			} break;
 			case RSE::LIGHT_AREA: {
-				if (r_area_light_count >= (uint32_t)config->max_renderable_lights) {
-					continue;
-				}
-
 				const real_t distance = p_render_data->cam_transform.origin.distance_to(li->transform.origin);
 
 				if (light_storage->light_is_distance_fade_enabled(li->light)) {
@@ -1940,9 +1989,9 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 					}
 				}
 
-				scene_state.area_light_sort[r_area_light_count].instance = li;
-				scene_state.area_light_sort[r_area_light_count].depth = distance;
-				r_area_light_count++;
+				if (!keep_nearest(scene_state.area_light_sort, r_area_light_count, li, distance)) {
+					continue;
+				}
 			} break;
 		}
 

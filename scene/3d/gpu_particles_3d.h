@@ -73,6 +73,7 @@ private:
 	real_t explosiveness_ratio = 0.0;
 	real_t randomness_ratio = 0.0;
 	double speed_scale = 0.0;
+	double simulation_time = -1.0;
 	AABB visibility_aabb;
 	bool local_coords = false;
 	int fixed_fps = 0;
@@ -134,6 +135,8 @@ public:
 	void set_use_local_coordinates(bool p_enable);
 	void set_process_material(const Ref<Material> &p_material);
 	void set_speed_scale(double p_scale);
+	void set_simulation_time(double p_time);
+	double get_simulation_time() const;
 	void set_collision_base_size(real_t p_ratio);
 	void set_trail_enabled(bool p_enabled);
 	void set_trail_lifetime(double p_seconds);

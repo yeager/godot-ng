@@ -406,6 +406,13 @@ void ParticlesStorage::particles_set_speed_scale(RID p_particles, double p_scale
 
 	particles->speed_scale = p_scale;
 }
+void ParticlesStorage::particles_set_simulation_time(RID p_particles, double p_time) {
+	Particles *particles = particles_owner.get_or_null(p_particles);
+	ERR_FAIL_NULL(particles);
+	ERR_FAIL_COND(!Math::is_finite(p_time) || p_time < 0.0);
+	ERR_FAIL_COND(particles->simulation_time >= 0.0 && p_time < particles->simulation_time);
+	particles->simulation_time = p_time;
+}
 void ParticlesStorage::particles_set_use_local_coordinates(RID p_particles, bool p_enable) {
 	Particles *particles = particles_owner.get_or_null(p_particles);
 	ERR_FAIL_NULL(particles);
@@ -1470,6 +1477,9 @@ void ParticlesStorage::update_particles() {
 			particles->clear = true;
 			particles->restart_request = false;
 			particles->frame_remainder = 0.0;
+			particles->simulation_previous_time = particles->simulation_time;
+			particles->simulation_elapsed = 0.0;
+			particles->simulation_completed_steps = 0;
 		}
 
 		if (particles->inactive && !particles->emitting) {
@@ -1483,11 +1493,18 @@ void ParticlesStorage::update_particles() {
 				particles->phase = 0;
 				particles->prev_phase = 0;
 				particles->clear = true;
+				particles->simulation_previous_time = particles->simulation_time;
+				particles->simulation_elapsed = 0.0;
+				particles->simulation_completed_steps = 0;
 			}
 			particles->inactive = false;
 			particles->inactive_time = 0;
 		} else {
-			particles->inactive_time += particles->speed_scale * RendererCompositorRD::get_singleton()->get_frame_delta_time();
+			double inactive_delta = RendererCompositorRD::get_singleton()->get_frame_delta_time();
+			if (particles->simulation_time >= 0.0) {
+				inactive_delta = particles->simulation_previous_time >= 0.0 ? CLAMP(particles->simulation_time - particles->simulation_previous_time, 0.0, 0.1) : 0.0;
+			}
+			particles->inactive_time += particles->speed_scale * inactive_delta;
 			if (particles->inactive_time > particles->lifetime * 1.2) {
 				particles->inactive = true;
 				continue;
@@ -1618,6 +1635,20 @@ void ParticlesStorage::update_particles() {
 			} else if (delta < 0.0) {
 				delta = 0.0;
 			}
+			if (particles->simulation_time >= 0.0) {
+				if (particles->simulation_previous_time < 0.0) {
+					particles->simulation_previous_time = particles->simulation_time;
+				}
+				double scene_delta = MAX(0.0, particles->simulation_time - particles->simulation_previous_time);
+				particles->simulation_previous_time = particles->simulation_time;
+				particles->simulation_elapsed += MIN(scene_delta, 0.1) * time_scale;
+				uint64_t target_steps = uint64_t(Math::floor(particles->simulation_elapsed * fixed_fps + 1e-8));
+				while (particles->simulation_completed_steps < target_steps || particles->clear) {
+					_particles_process(particles, frame_time);
+					particles->simulation_completed_steps++;
+				}
+				particles->frame_remainder = MAX(0.0, particles->simulation_elapsed - particles->simulation_completed_steps * frame_time);
+			} else {
 			todo = particles->frame_remainder + delta * time_scale;
 
 			while (todo >= frame_time || particles->clear) {
@@ -1626,6 +1657,7 @@ void ParticlesStorage::update_particles() {
 			}
 
 			particles->frame_remainder = todo;
+			}
 		} else {
 			_particles_process(particles, RendererCompositorRD::get_singleton()->get_frame_delta_time() * time_scale);
 		}

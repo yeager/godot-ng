@@ -1,4 +1,8 @@
-Godot-ng 4.8 stable, Harbortown stable engine build 1.
+Godot-ng 4.8 stable, Harbortown stable engine build 2.
+
+Adds an opt-in scene-authored simulation clock for GPUParticles3D in GLES3 and RenderingDevice. Harbortown uses it for rain and snow so duplicate renderer draws do not advance weather beyond the submitted game state. Emitters that do not opt in retain the existing renderer clock. A submitted gap is capped at 0.1 seconds to avoid a catch-up burst, and activation or restart rebases the particle clock. Invalid and backward clock values are rejected before changing the node state.
+
+GLES3 now keeps the nearest eligible lights when a scene exceeds its per-view light limit. Linux AMD gameplay, graphical and export checks are documented in the game repository; they do not establish Windows or macOS frame-rate gains.
 
 Updates the engine base through a preserving merge onto official Godot 4.8-stable (6b1d9928daae3867beddb1110a99468b4b09cf34), released on December 10, 2026. Retains the fork’s optional NGX Super Resolution, index-resource capacity, perspective occlusion correction, VRS conversion fixes and AI/open contribution policy. Uses a new stable-specific template identity; older RC2 engine releases are unchanged. Exact upstream and fork source revisions are recorded in the build manifest.
 
