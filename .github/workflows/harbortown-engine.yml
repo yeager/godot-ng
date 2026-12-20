@@ -67,6 +67,8 @@ jobs:
         run: python misc/scripts/install_d3d12_sdk_windows.py
       - name: Vulkan SDK for macOS
         if: runner.os == 'macOS'
+        env:
+          HARBORTOWN_VULKAN_SDK_VERSION: 1.4.363.1
         run: sh misc/scripts/install_vulkan_sdk_macos.sh
       - name: Build and stage
         id: native
