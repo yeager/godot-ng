@@ -4629,6 +4629,17 @@ bool RasterizerSceneGLES3::free(RID p_rid) {
 	} else if (sky_owner.owns(p_rid)) {
 		Sky *sky = sky_owner.get_or_null(p_rid);
 		ERR_FAIL_NULL_V(sky, false);
+		if (sky->dirty) {
+			Sky **link = &dirty_sky_list;
+			while (*link && *link != sky) {
+				link = &(*link)->dirty_list;
+			}
+			if (*link == sky) {
+				*link = sky->dirty_list;
+			}
+			sky->dirty_list = nullptr;
+			sky->dirty = false;
+		}
 		_free_sky_data(sky);
 		sky_owner.free(p_rid);
 	} else if (GLES3::LightStorage::get_singleton()->owns_light_instance(p_rid)) {
