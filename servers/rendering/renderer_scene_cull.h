@@ -331,6 +331,31 @@ public:
 	PagedArrayPool<InstanceData> instance_data_page_pool;
 	PagedArrayPool<InstanceVisibilityData> instance_visibility_data_page_pool;
 
+	// Consecutive parts of moving models often query the same small region.
+	// Keep the BVH's traversal order and exact (possibly quantized) leaf bounds.
+	struct VolumeQueryCache {
+		static constexpr int CAPACITY = 32;
+		struct Entry {
+			Instance *instance;
+			Vector3 min;
+			Vector3 max;
+		};
+		Entry entries[CAPACITY];
+		AABB region;
+		int count = -1;
+
+		bool operator()(void *p_data) {
+			if (count == CAPACITY) {
+				count = -1;
+				return true;
+			}
+			Instance *volume = static_cast<Instance *>(p_data);
+			const auto &bounds = volume->indexer_id.node->volume;
+			entries[count++] = { volume, bounds.min, bounds.max };
+			return false;
+		}
+	};
+
 	struct Scenario {
 		enum IndexerType {
 			INDEXER_GEOMETRY, //for geometry
@@ -339,6 +364,7 @@ public:
 		};
 
 		DynamicBVH indexers[INDEXER_MAX];
+		VolumeQueryCache volume_cache;
 
 		RID self;
 
@@ -843,11 +869,38 @@ public:
 			return false;
 		}
 
+		void query_volumes() {
+			VolumeQueryCache &cache = instance->scenario->volume_cache;
+			const AABB &box = instance->transformed_aabb;
+			if (cache.count < 0 || !cache.region.encloses(box)) {
+				cache.region = box.grow(2.0);
+				cache.count = 0;
+				bvh2->aabb_query(cache.region, cache);
+				if (cache.count < 0 || !cache.region.encloses(box)) {
+					// Dense regions or large coordinates: retain the ordinary query.
+					bvh2->aabb_query(box, *this);
+					return;
+				}
+			}
+			const Vector3 min = box.position;
+			const Vector3 max = box.get_end();
+			for (int i = 0; i < cache.count; i++) {
+				const VolumeQueryCache::Entry &e = cache.entries[i];
+				if (e.min.x <= max.x && e.max.x >= min.x &&
+						e.min.y <= max.y && e.max.y >= min.y &&
+						e.min.z <= max.z && e.max.z >= min.z) {
+					(*this)(e.instance);
+				}
+			}
+		}
+
 		void pair() {
 			if (bvh) {
 				bvh->aabb_query(instance->transformed_aabb, *this);
 			}
-			if (bvh2) {
+			if (bvh2 && !bvh) {
+				query_volumes();
+			} else if (bvh2) {
 				bvh2->aabb_query(instance->transformed_aabb, *this);
 			}
 			while (instance->pairs.first()) {
