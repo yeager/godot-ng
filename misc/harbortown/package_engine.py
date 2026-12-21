@@ -14,7 +14,7 @@ from windows_runtime import verify as verify_windows_runtime
 
 source = os.environ["GITHUB_SHA"]
 assert re.fullmatch(r"[0-9a-f]{40}", source)
-version = "4.8.stable_harbortown2"
+version = "4.8.stable_harbortown3"
 inputs = Path("harbortown-build")
 windows_license, windows_provenance = verify_windows_runtime(inputs)
 out = Path("harbortown-dist")

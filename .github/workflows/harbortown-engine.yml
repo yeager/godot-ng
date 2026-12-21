@@ -205,7 +205,7 @@ jobs:
           compression-level: 0
           retention-days: 14
       - name: Publish tagged engine prerelease
-        if: github.ref_type == 'tag'
+        if: github.event_name == 'push' && github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
           ENGINE_TAG: ${{ github.ref_name }}

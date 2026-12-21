@@ -51,7 +51,7 @@ for arch in (["x86_64", "arm64"] if platform == "macos" else ["x86_64"]):
         run = subprocess.run([str(binary.resolve()), "--headless", "--version"],
                              check=True, capture_output=True, text=True)
         print(run.stdout)
-        assert "4.8.stable_harbortown2.harbortown" in run.stdout
+        assert "4.8.stable_harbortown3.harbortown" in run.stdout
 if platform == "windows":
     for dll in Path("bin").rglob("*.dll"):
         if dll.name == "nvngx_dlss.dll":
