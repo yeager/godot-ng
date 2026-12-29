@@ -11,13 +11,28 @@ The following changes are present in this repository. Implemented functionality 
 | **Perspective occlusion far plane** | Corrects the ray's far limit for a camera-space far plane, preventing corner objects from disappearing without a blocking occluder. Orthographic rays are unchanged. The asset-free regression and local camera checks are described in the [historical occlusion notes](HARBORTOWN.md). Those notes describe the original RC2 experiment; the current base is stable 4.8. |
 | **Large-scene index-resource capacity** | Raises the index-buffer and index-array RID pool ceilings to 4,194,304 with on-demand allocation. The [capacity notes and lifecycle probe](misc/harbortown/INDEX_CAPACITY.md) document crossing the former limit and releasing resources. This is a startup/capacity correction, not an FPS result. |
 | **VRS palette conversion and capability queries** | Corrects the documented fragment-shading-rate palette and reciprocal density-map encoding; exposes attachment-VRS and multiview capability enums to scripts. [Production-shader conversion tests](misc/harbortown/VRS.md) cover ordinary and two-view output. Actual attachment-VRS execution, XR output and performance still need hardware validation. |
-| **Optional DLSS Super Resolution** | Adds NVIDIA NGX integration for desktop **Forward+ Vulkan** on Linux and Windows x86_64, with capability queries, ordinary-rendering fallback, motion-vector decoding and GPU-safe resource retirement. [DLSS documentation](misc/harbortown/DLSS.md) distinguishes non-RTX fallback tests from actual RTX feature evaluation, which remains unverified. Frame Generation and Ray Reconstruction are not implemented. |
+| **Optional Vulkan upscaling** | Adds NVIDIA DLSS Super Resolution and experimental support for Intel XeSS, AMD FidelityFX SDK 2.4 and NVIDIA DLSS Ray Reconstruction. See [build options and verification](#optional-vulkan-upscaling). |
 | **Wayland activation without an input seat** | Guards missing seat state before reading event serials and omits optional seat data when none exists. The [activation notes and graphical probe](misc/harbortown/WAYLAND_ACTIVATION.md) cover a seatless compositor and ordinary X11/Wayland requests, with explicit verification limits. |
 | **Matched desktop build workflow** | Builds a Linux editor and matching debug/release export templates for Linux, Windows and macOS, with a fork-specific template identity, source manifest and checksums. Linux builds target the Ubuntu 22.04 ABI baseline. [The workflow](.github/workflows/harbortown-engine.yml) checks the required glibc version and permits desktop artifact reuse only after verifying the exact source, workflow and successful jobs. |
 | **Packaging integrity and licensing** | Pins external runtime versions/checksums and includes their license/provenance notices. Windows runtime checks reject missing, modified, symlinked or unlisted DLLs and mismatched notices. Engine releases are staged as drafts for archive inspection. See [runtime verification](misc/harbortown/VRS.md) and [engine release notes](misc/harbortown/ENGINE_RELEASE.md). |
 | **Fork contribution policy** | Explicitly welcomes human-written, AI-assisted and AI-generated patches, with disclosure, maintainer review and the same technical and licensing standards. See [CONTRIBUTING.md](CONTRIBUTING.md). |
 
 Godot's existing upstream features remain part of the engine; this table identifies fork-specific work. A higher resource ceiling, an exposed enum or an optional SDK integration does not establish a general performance improvement. Claims must name the workload, renderer, hardware, driver and measurement method. There is no verified universal speedup over upstream Godot or a verified RTX 4060 performance gain.
+
+## Optional Vulkan upscaling
+
+The default build works without vendor SDKs. To enable a backend, pass its SDK path to SCons and stage the corresponding Vulkan runtime with the executable. Use a single-view **Forward+ Vulkan** viewport and check the relevant `RenderingServer` method after renderer initialization.
+
+| Feature | Build targets (x86_64) | SCons option | Runtime check |
+| --- | --- | --- | --- |
+| [DLSS Super Resolution](misc/harbortown/DLSS.md) | Linux, Windows (MSVC) | `ngx_sdk_path` | `is_dlss_supported()` |
+| [XeSS 3.0.2](misc/harbortown/xess_sdk.md) | Windows | `xess_sdk_path` | `is_xess_supported()` |
+| [FidelityFX SDK 2.4](misc/harbortown/UPSCALING.md) | Windows | `fidelityfx_sdk_path` pointing to `Kits/FidelityFX` | `is_fidelityfx_supported()` |
+| DLSS Ray Reconstruction | Linux, Windows (MSVC) | `ngx_sdk_path` | `is_dlss_rr_supported()` |
+
+**Ray Reconstruction** requires a separate runtime and a compositor that supplies noisy ray-traced color and calls `RenderSceneBuffersRD.set_ray_reconstruction_guides()` every frame. Missing guides reset temporal history and trigger fallback scaling. See the [guide requirements and runtime staging instructions](misc/harbortown/UPSCALING.md). Frame generation is unavailable.
+
+Linux software Vulkan and OpenGL tests exercised fallback rendering. XeSS and FidelityFX passed Windows object cross-compilation and staging checks. Full Windows linking for those integrations, vendor GPU execution, image quality and performance remain unverified.
 
 ## Archived experiments
 
@@ -58,7 +73,7 @@ The full [contribution and patch policy](CONTRIBUTING.md) applies. Send [issues]
 
 Use this fork's [releases](https://github.com/yeager/godot-ng/releases) and their source manifests/checksums. Match the editor and export templates from the same engine build; do not substitute official Godot templates for a fork-specific build. The game pins its adopted engine revision independently of later branch changes.
 
-For source builds, see the [Godot compilation documentation](https://docs.godotengine.org/en/latest/engine_details/development/compiling/) and the [fork build workflow](.github/workflows/harbortown-engine.yml). DLSS is optional: SDK-free builds remain supported, and external NVIDIA components retain their own license. A compiled DLSS backend is distinct from successful runtime feature evaluation on a supported device.
+For source builds, see the [Godot compilation documentation](https://docs.godotengine.org/en/latest/engine_details/development/compiling/) and the [fork build workflow](.github/workflows/harbortown-engine.yml).
 
 The engine retains the [MIT license](LICENSE.txt). Third-party components remain subject to their own notices and licenses. The upstream project description and attribution are preserved below.
 
