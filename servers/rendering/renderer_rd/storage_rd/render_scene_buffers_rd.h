@@ -183,6 +183,8 @@ private:
 
 protected:
 	static void _bind_methods();
+	RID reconstruction_guides[4];
+	uint64_t reconstruction_frame = 0;
 
 public:
 	RenderSceneBuffersRD();
@@ -241,6 +243,9 @@ public:
 	_FORCE_INLINE_ uint32_t get_view_count() const { return view_count; }
 	_FORCE_INLINE_ Size2i get_internal_size() const { return internal_size; }
 	_FORCE_INLINE_ Size2i get_target_size() const { return target_size; }
+	bool set_ray_reconstruction_guides(RID p_diffuse, RID p_specular, RID p_normal_roughness, RID p_hit_distance);
+	bool consume_ray_reconstruction_guides(RID *r_guides);
+
 	_FORCE_INLINE_ RSE::ViewportScaling3DMode get_scaling_3d_mode() const { return scaling_3d_mode; }
 	_FORCE_INLINE_ float get_fsr_sharpness() const { return fsr_sharpness; }
 	_FORCE_INLINE_ RSE::ViewportMSAA get_msaa_3d() const { return msaa_3d; }

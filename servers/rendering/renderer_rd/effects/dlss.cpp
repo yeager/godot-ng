@@ -54,7 +54,9 @@ DLSSContext::~DLSSContext() {
 
 DLSSEffect::DLSSEffect() {
 	NGXDLSS::initialize();
-	if (!NGXDLSS::is_supported()) {
+	XeSSUpscaler::initialize();
+	FidelityFXUpscaler::initialize();
+	if (!NGXDLSS::is_supported() && !NGXDLSS::is_ray_reconstruction_supported() && !XeSSUpscaler::is_supported() && !FidelityFXUpscaler::is_supported()) {
 		return;
 	}
 	Vector<String> modes;
@@ -66,6 +68,8 @@ DLSSEffect::DLSSEffect() {
 
 DLSSEffect::~DLSSEffect() {
 	NGXDLSS::shutdown();
+	XeSSUpscaler::shutdown();
+	FidelityFXUpscaler::shutdown();
 	for (QueuedFrame *frame : queued_frames) {
 		memdelete(frame);
 	}
@@ -75,8 +79,15 @@ DLSSEffect::~DLSSEffect() {
 	}
 }
 
-Ref<DLSSContext> DLSSEffect::create_context(Size2i p_internal_size, Size2i p_target_size, RD::DataFormat p_format) {
-	Ref<NGXDLSS::Context> backend = NGXDLSS::create_context(p_internal_size, p_target_size);
+Ref<DLSSContext> DLSSEffect::create_context(Size2i p_internal_size, Size2i p_target_size, RD::DataFormat p_format, RSE::ViewportScaling3DMode p_mode) {
+	Ref<NGXDLSS::Context> backend;
+	if (p_mode == RSE::VIEWPORT_SCALING_3D_MODE_XESS) {
+		backend = XeSSUpscaler::create_context(p_internal_size, p_target_size);
+	} else if (p_mode == RSE::VIEWPORT_SCALING_3D_MODE_FIDELITYFX) {
+		backend = FidelityFXUpscaler::create_context(p_internal_size, p_target_size);
+	} else {
+		backend = NGXDLSS::create_context(p_internal_size, p_target_size, p_mode == RSE::VIEWPORT_SCALING_3D_MODE_DLSS_RR);
+	}
 	if (backend.is_null()) {
 		return Ref<DLSSContext>();
 	}
@@ -104,7 +115,7 @@ Ref<DLSSContext> DLSSEffect::create_context(Size2i p_internal_size, Size2i p_tar
 void DLSSEffect::_evaluate(RenderingDeviceDriver *p_driver, RDD::CommandBufferID p_commands, void *p_data) {
 	QueuedFrame *frame = static_cast<QueuedFrame *>(p_data);
 	const Parameters &p = frame->parameters;
-	p.context->backend->evaluate(p_driver->command_buffer_get_native_handle(p_commands), frame->color, frame->depth, frame->motion, frame->scratch, frame->output, p.jitter, p.delta_time, p.reset);
+	p.context->backend->evaluate(p_driver->command_buffer_get_native_handle(p_commands), frame->color, frame->depth, frame->motion, frame->scratch, frame->output, p.jitter, p.delta_time, p.reset, p.near_plane, p.far_plane, p.vertical_fov, p.reconstruct ? &p.rr : nullptr);
 	frame->completed = true;
 }
 
@@ -147,7 +158,7 @@ void DLSSEffect::upscale(const Parameters &p_parameters) {
 	rd->compute_list_set_push_constant(list, constants, sizeof(constants));
 	rd->compute_list_dispatch_threads(list, context->internal_size.x, context->internal_size.y, 1);
 	rd->compute_list_end();
-	RD::CallbackResource resources[5];
+	RD::CallbackResource resources[9];
 	resources[0].rid = p_parameters.color;
 	resources[1].rid = p_parameters.depth;
 	resources[2].rid = context->decoded_motion;
@@ -160,12 +171,23 @@ void DLSSEffect::upscale(const Parameters &p_parameters) {
 	resources[4].usage = RD::CALLBACK_RESOURCE_USAGE_GENERAL;
 	QueuedFrame *frame = memnew(QueuedFrame);
 	frame->parameters = p_parameters;
+	if (p_parameters.reconstruct) {
+		for (int i = 0; i < 4; i++) {
+			resources[5 + i].rid = p_parameters.guides[i];
+			resources[5 + i].usage = RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE;
+		}
+		auto &rr = frame->parameters.rr;
+		rr.diffuse_albedo = NGXDLSS::snapshot_texture(p_parameters.guides[0]);
+		rr.specular_albedo = NGXDLSS::snapshot_texture(p_parameters.guides[1]);
+		rr.normal_roughness = NGXDLSS::snapshot_texture(p_parameters.guides[2]);
+		rr.specular_hit_distance = NGXDLSS::snapshot_texture(p_parameters.guides[3]);
+	}
 	frame->color = NGXDLSS::snapshot_texture(p_parameters.color);
 	frame->depth = NGXDLSS::snapshot_texture(p_parameters.depth);
 	frame->motion = NGXDLSS::snapshot_texture(context->decoded_motion);
 	frame->scratch = NGXDLSS::snapshot_texture(context->scratch_output);
 	frame->output = NGXDLSS::snapshot_texture(p_parameters.output);
-	if (rd->driver_callback_add(_evaluate, frame, VectorView<RD::CallbackResource>(resources, 5)) != OK) {
+	if (rd->driver_callback_add(_evaluate, frame, VectorView<RD::CallbackResource>(resources, p_parameters.reconstruct ? 9 : 5)) != OK) {
 		memdelete(frame);
 	} else {
 		queued_frames.push_back(frame);

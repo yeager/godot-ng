@@ -1,6 +1,6 @@
 # Optional NVIDIA DLSS Super Resolution
 
-The godot-ng 4.8 branch implements DLSS Super Resolution through NVIDIA NGX on desktop Vulkan (Linux x86_64 and Windows x86_64 with MSVC). It does not implement frame generation or ray reconstruction. The engine's existing scaling values remain stable: Nearest is 5, DLSS is 6.
+The godot-ng 4.8 branch implements DLSS Super Resolution through NVIDIA NGX on desktop Vulkan (Linux x86_64 and Windows x86_64 with MSVC). Frame generation is unavailable. Ray Reconstruction requires a separate runtime and ray-tracing compositor. See [vendor upscaling](UPSCALING.md). The engine's existing scaling values remain stable: Nearest is 5, DLSS is 6.
 
 ## Build and runtime files
 

@@ -582,7 +582,16 @@
 		<constant name="SCALING_3D_MODE_DLSS" value="6" enum="Scaling3DMode">
 			NVIDIA DLSS Super Resolution. Requires an NGX-enabled godot-ng build, the Forward+ Vulkan renderer, a supported NVIDIA RTX GPU and driver, and the DLSS runtime beside the executable. Unsupported configurations fall back to bilinear scaling. DLSS provides temporal antialiasing and supports scaling at 1.0 for DLAA. This mode does not enable frame generation or ray reconstruction.
 		</constant>
-		<constant name="SCALING_3D_MODE_MAX" value="7" enum="Scaling3DMode">
+		<constant name="SCALING_3D_MODE_XESS" value="7" enum="Scaling3DMode">
+			Intel XeSS Super Resolution. Requires single-view Forward+ Vulkan and [method RenderingServer.is_xess_supported].
+		</constant>
+		<constant name="SCALING_3D_MODE_FIDELITYFX" value="8" enum="Scaling3DMode">
+			AMD FidelityFX SDK 2.4 upscaling. Requires single-view Forward+ Vulkan and [method RenderingServer.is_fidelityfx_supported].
+		</constant>
+		<constant name="SCALING_3D_MODE_DLSS_RR" value="9" enum="Scaling3DMode">
+			NVIDIA DLSS Ray Reconstruction. Requires single-view Forward+ Vulkan and [method RenderingServer.is_dlss_rr_supported]. Supply ray-traced color and call [method RenderSceneBuffersRD.set_ray_reconstruction_guides] every frame.
+		</constant>
+		<constant name="SCALING_3D_MODE_MAX" value="10" enum="Scaling3DMode">
 			Represents the size of the [enum Scaling3DMode] enum.
 		</constant>
 		<constant name="MSAA_DISABLED" value="0" enum="MSAA">

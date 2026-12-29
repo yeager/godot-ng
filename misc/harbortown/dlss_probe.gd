@@ -115,6 +115,17 @@ func run() -> void:
 		root.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
 		root.scaling_3d_scale = 2.0 / 3.0
 		var reference: Image = await capture("%d-reference" % i)
+		for mode in ["XESS", "FIDELITYFX", "DLSS_RR"]:
+			var value: int = {"XESS": 7, "FIDELITYFX": 8, "DLSS_RR": 9}[mode]
+			assert(ClassDB.class_get_integer_constant("Viewport", "SCALING_3D_MODE_" + mode) == value)
+			assert(ClassDB.class_get_integer_constant("RenderingServer", "VIEWPORT_SCALING_3D_MODE_" + mode) == value)
+			var query := "is_%s_supported" % mode.to_lower()
+			assert(RenderingServer.has_method(query))
+			if not RenderingServer.call(query):
+				root.set("scaling_3d_mode", value)
+				assert(root.get("scaling_3d_mode") == value)
+				var fallback: Image = await capture("%d-%s" % [i, mode])
+				assert(reference.get_data() == fallback.get_data())
 		root.set("scaling_3d_mode", 6)
 		var candidate: Image = await capture("%d-dlss" % i)
 		if not available: assert(reference.get_data() == candidate.get_data())

@@ -30,17 +30,20 @@
 
 #include "ngx_dlss.h"
 
+#include "servers/rendering/rendering_device.h"
+
 #include <atomic>
 
 #ifdef NGX_DLSS_ENABLED
+#include "vulkan_upscale.h"
+
 #include "core/io/dir_access.h"
 #include "core/os/os.h"
 #include "core/templates/local_vector.h"
 #include "core/version.h"
-#include "drivers/vulkan/godot_vulkan.h"
-#include "servers/rendering/rendering_device.h"
 
 #include <nvsdk_ngx_helpers_vk.h>
+#include <nvsdk_ngx_helpers_dlssd_vk.h>
 #include <nvsdk_ngx_vk.h>
 
 #include <string>
@@ -53,6 +56,7 @@
 
 namespace {
 std::atomic<bool> supported{ false };
+std::atomic<bool> rr_supported{ false };
 bool initialized = false;
 bool stopping = false;
 bool flushing = false;
@@ -111,9 +115,10 @@ public:
 	Size2i target_size;
 	bool failure = false;
 	bool first_frame = true;
+	bool ray_reconstruction = false;
 
 	bool failed() const override { return failure; }
-	bool evaluate(void *p_command_buffer, const NGXDLSS::Texture &p_color, const NGXDLSS::Texture &p_depth, const NGXDLSS::Texture &p_motion, const NGXDLSS::Texture &p_output, const NGXDLSS::Texture &p_final, const Vector2 &p_jitter, float p_delta_time, bool p_reset) override;
+	bool evaluate(void *p_command_buffer, const NGXDLSS::Texture &p_color, const NGXDLSS::Texture &p_depth, const NGXDLSS::Texture &p_motion, const NGXDLSS::Texture &p_output, const NGXDLSS::Texture &p_final, const Vector2 &p_jitter, float p_delta_time, bool p_reset, float p_near, float p_far, float p_vertical_fov, const NGXDLSS::RayReconstructionInputs *p_rr) override;
 	~ContextNGX() override {
 		if (feature && !drained) {
 			RetiredFeature pending;
@@ -146,15 +151,25 @@ NVSDK_NGX_Resource_VK texture_resource(const NGXDLSS::Texture &p_texture, bool p
 			native_format, p_texture.width, p_texture.height, p_writable);
 }
 
-bool ContextNGX::evaluate(void *p_command_buffer, const NGXDLSS::Texture &p_color, const NGXDLSS::Texture &p_depth, const NGXDLSS::Texture &p_motion, const NGXDLSS::Texture &p_output, const NGXDLSS::Texture &p_final, const Vector2 &p_jitter, float p_delta_time, bool p_reset) {
-	if (failure || !initialized || stopping || !p_command_buffer || !supported.load(std::memory_order_relaxed)) {
+bool ContextNGX::evaluate(void *p_command_buffer, const NGXDLSS::Texture &p_color, const NGXDLSS::Texture &p_depth, const NGXDLSS::Texture &p_motion, const NGXDLSS::Texture &p_output, const NGXDLSS::Texture &p_final, const Vector2 &p_jitter, float p_delta_time, bool p_reset, float p_near, float p_far, float p_vertical_fov, const NGXDLSS::RayReconstructionInputs *p_rr) {
+	std::atomic<bool> &available = ray_reconstruction ? rr_supported : supported;
+	if (failure || !initialized || stopping || !p_command_buffer || !available.load(std::memory_order_relaxed)) {
 		return false;
 	}
 	if (!p_color.image || !p_color.view || !p_depth.image || !p_depth.view || !p_motion.image || !p_motion.view || !p_output.image || !p_output.view || !p_final.image || !p_final.view) {
 		failure = true;
-		supported.store(false, std::memory_order_relaxed);
+		available.store(false, std::memory_order_relaxed);
 		WARN_PRINT("NGX DLSS received an invalid texture snapshot; using spatial fallback.");
 		return false;
+	}
+	if (ray_reconstruction) {
+		auto valid_guide = [this](const NGXDLSS::Texture &p_guide) {
+			return p_guide.view && p_guide.image && p_guide.width == uint32_t(internal_size.x) && p_guide.height == uint32_t(internal_size.y);
+		};
+		if (!p_rr || !valid_guide(p_rr->diffuse_albedo) || !valid_guide(p_rr->specular_albedo) || !valid_guide(p_rr->normal_roughness) || !valid_guide(p_rr->specular_hit_distance)) {
+			first_frame = true;
+			return false;
+		}
 	}
 	VkCommandBuffer commands = VkCommandBuffer(p_command_buffer);
 	if (!feature) {
@@ -168,10 +183,25 @@ bool ContextNGX::evaluate(void *p_command_buffer, const NGXDLSS::Texture &p_colo
 		create.InFeatureCreateFlags = NVSDK_NGX_DLSS_Feature_Flags_IsHDR |
 				NVSDK_NGX_DLSS_Feature_Flags_MVLowRes | NVSDK_NGX_DLSS_Feature_Flags_DepthInverted |
 				NVSDK_NGX_DLSS_Feature_Flags_AutoExposure;
-		NVSDK_NGX_Result result = NGX_VULKAN_CREATE_DLSS_EXT(commands, 1, 1, &feature, parameters, &create);
+		NVSDK_NGX_Result result;
+		if (ray_reconstruction) {
+			NVSDK_NGX_DLSSD_Create_Params rr = {};
+			rr.InWidth = create.Feature.InWidth;
+			rr.InHeight = create.Feature.InHeight;
+			rr.InTargetWidth = create.Feature.InTargetWidth;
+			rr.InTargetHeight = create.Feature.InTargetHeight;
+			rr.InPerfQualityValue = create.Feature.InPerfQualityValue;
+			rr.InFeatureCreateFlags = create.InFeatureCreateFlags;
+			rr.InDenoiseMode = NVSDK_NGX_DLSS_Denoise_Mode_DLUnified;
+			rr.InRoughnessMode = NVSDK_NGX_DLSS_Roughness_Mode_Packed;
+			rr.InUseHWDepth = NVSDK_NGX_DLSS_Depth_Type_HW;
+			result = NGX_VULKAN_CREATE_DLSSD_EXT1(device, commands, 1, 1, &feature, parameters, &rr);
+		} else {
+			result = NGX_VULKAN_CREATE_DLSS_EXT(commands, 1, 1, &feature, parameters, &create);
+		}
 		if (NVSDK_NGX_FAILED(result)) {
 			failure = true;
-			supported.store(false, std::memory_order_relaxed);
+			available.store(false, std::memory_order_relaxed);
 			WARN_PRINT(vformat("NGX DLSS feature creation failed (0x%x); using spatial fallback.", uint32_t(result)));
 			return false;
 		}
@@ -181,47 +211,55 @@ bool ContextNGX::evaluate(void *p_command_buffer, const NGXDLSS::Texture &p_colo
 	NVSDK_NGX_Resource_VK depth = texture_resource(p_depth, false);
 	NVSDK_NGX_Resource_VK motion = texture_resource(p_motion, false);
 	NVSDK_NGX_Resource_VK output = texture_resource(p_output, true);
-	NVSDK_NGX_VK_DLSS_Eval_Params evaluate = {};
-	evaluate.Feature.pInColor = &color;
-	evaluate.Feature.pInOutput = &output;
-	evaluate.pInDepth = &depth;
-	evaluate.pInMotionVectors = &motion;
-	evaluate.InJitterOffsetX = p_jitter.x;
-	evaluate.InJitterOffsetY = p_jitter.y;
-	evaluate.InMVScaleX = float(internal_size.x);
-	evaluate.InMVScaleY = float(internal_size.y);
-	evaluate.InRenderSubrectDimensions.Width = internal_size.x;
-	evaluate.InRenderSubrectDimensions.Height = internal_size.y;
-	evaluate.InFrameTimeDeltaInMsec = MAX(p_delta_time, 0.000001f) * 1000.0f;
-	evaluate.InReset = first_frame || p_reset;
-	evaluate.InPreExposure = 1.0f;
-	evaluate.InExposureScale = 1.0f;
-	NVSDK_NGX_Result result = NGX_VULKAN_EVALUATE_DLSS_EXT(commands, feature, parameters, &evaluate);
+	auto configure_frame = [&](auto &p_params) {
+		p_params.pInDepth = &depth;
+		p_params.pInMotionVectors = &motion;
+		p_params.InJitterOffsetX = p_jitter.x;
+		p_params.InJitterOffsetY = p_jitter.y;
+		p_params.InMVScaleX = float(internal_size.x);
+		p_params.InMVScaleY = float(internal_size.y);
+		p_params.InRenderSubrectDimensions.Width = internal_size.x;
+		p_params.InRenderSubrectDimensions.Height = internal_size.y;
+		p_params.InFrameTimeDeltaInMsec = MAX(p_delta_time, 0.000001f) * 1000.0f;
+		p_params.InReset = first_frame || p_reset;
+		p_params.InPreExposure = 1.0f;
+		p_params.InExposureScale = 1.0f;
+	};
+	NVSDK_NGX_Result result;
+	if (ray_reconstruction) {
+		NVSDK_NGX_Resource_VK diffuse = texture_resource(p_rr->diffuse_albedo, false);
+		NVSDK_NGX_Resource_VK specular = texture_resource(p_rr->specular_albedo, false);
+		NVSDK_NGX_Resource_VK normal = texture_resource(p_rr->normal_roughness, false);
+		NVSDK_NGX_Resource_VK hit = texture_resource(p_rr->specular_hit_distance, false);
+		NVSDK_NGX_VK_DLSSD_Eval_Params rr = {};
+		configure_frame(rr);
+		rr.pInColor = &color;
+		rr.pInOutput = &output;
+		rr.pInDiffuseAlbedo = &diffuse;
+		rr.pInSpecularAlbedo = &specular;
+		rr.pInNormals = &normal;
+		rr.pInSpecularHitDistance = &hit;
+		// The SDK requires writable pointers for these input matrices.
+		float view[16], clip[16];
+		memcpy(view, p_rr->world_to_view, sizeof(view));
+		memcpy(clip, p_rr->view_to_clip, sizeof(clip));
+		rr.pInWorldToViewMatrix = view;
+		rr.pInViewToClipMatrix = clip;
+		result = NGX_VULKAN_EVALUATE_DLSSD_EXT(commands, feature, parameters, &rr);
+	} else {
+		NVSDK_NGX_VK_DLSS_Eval_Params evaluate = {};
+		configure_frame(evaluate);
+		evaluate.Feature.pInColor = &color;
+		evaluate.Feature.pInOutput = &output;
+		result = NGX_VULKAN_EVALUATE_DLSS_EXT(commands, feature, parameters, &evaluate);
+	}
 	if (NVSDK_NGX_FAILED(result)) {
 		failure = true;
-		supported.store(false, std::memory_order_relaxed);
+		available.store(false, std::memory_order_relaxed);
 		WARN_PRINT(vformat("NGX DLSS evaluation failed (0x%x); using spatial fallback.", uint32_t(result)));
 		return false;
 	}
-	// Publish only successful output. The renderer prefilled p_final with a
-	// spatially scaled frame, so failed SDK calls never expose uninitialized data.
-	VkMemoryBarrier ready = {};
-	ready.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-	ready.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-	ready.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
-	vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &ready, 0, nullptr, 0, nullptr);
-	VkImageCopy copy = {};
-	copy.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-	copy.srcSubresource.layerCount = 1;
-	copy.dstSubresource = copy.srcSubresource;
-	copy.extent = { uint32_t(target_size.x), uint32_t(target_size.y), 1 };
-	vkCmdCopyImage(commands, VkImage(p_output.image), VK_IMAGE_LAYOUT_GENERAL,
-			VkImage(p_final.image), VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
-	VkMemoryBarrier published = {};
-	published.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-	published.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-	published.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
-	vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &published, 0, nullptr, 0, nullptr);
+	publish_upscaled_image(commands, VkImage(p_output.image), VkImage(p_final.image), target_size);
 	first_frame = false;
 	return true;
 }
@@ -230,7 +268,6 @@ bool ContextNGX::evaluate(void *p_command_buffer, const NGXDLSS::Texture &p_colo
 
 NGXDLSS::Texture NGXDLSS::snapshot_texture(RID p_rid) {
 	Texture result;
-#ifdef NGX_DLSS_ENABLED
 	RenderingDevice *rd = RenderingDevice::get_singleton();
 	if (!rd || !rd->texture_is_valid(p_rid)) {
 		return result;
@@ -241,13 +278,20 @@ NGXDLSS::Texture NGXDLSS::snapshot_texture(RID p_rid) {
 	result.format = rd->get_driver_resource(RD::DRIVER_RESOURCE_TEXTURE_DATA_FORMAT, p_rid);
 	result.width = format.width;
 	result.height = format.height;
-#endif
 	return result;
 }
 
 bool NGXDLSS::is_compiled() {
 #ifdef NGX_DLSS_ENABLED
 	return true;
+#else
+	return false;
+#endif
+}
+
+bool NGXDLSS::is_ray_reconstruction_supported() {
+#ifdef NGX_DLSS_ENABLED
+	return rr_supported.load(std::memory_order_relaxed);
 #else
 	return false;
 #endif
@@ -349,13 +393,17 @@ void NGXDLSS::initialize() {
 	NVSDK_NGX_Parameter *capabilities = nullptr;
 	result = NVSDK_NGX_VULKAN_GetCapabilityParameters(&capabilities);
 	int available = 0, needs_driver = 0;
+	int rr_available = 0, rr_needs_driver = 0;
 	if (NVSDK_NGX_SUCCEED(result) && capabilities) {
 		capabilities->Get(NVSDK_NGX_Parameter_SuperSampling_Available, &available);
 		capabilities->Get(NVSDK_NGX_Parameter_SuperSampling_NeedsUpdatedDriver, &needs_driver);
+		capabilities->Get(NVSDK_NGX_Parameter_SuperSamplingDenoising_Available, &rr_available);
+		capabilities->Get(NVSDK_NGX_Parameter_SuperSamplingDenoising_NeedsUpdatedDriver, &rr_needs_driver);
 		NVSDK_NGX_VULKAN_DestroyParameters(capabilities);
 	}
 	supported.store(available != 0 && needs_driver == 0, std::memory_order_relaxed);
-	if (!supported.load(std::memory_order_relaxed)) {
+	rr_supported.store(rr_available != 0 && rr_needs_driver == 0, std::memory_order_relaxed);
+	if (!is_supported() && !is_ray_reconstruction_supported()) {
 		finish_shutdown();
 	}
 #endif
@@ -379,6 +427,7 @@ void NGXDLSS::advance_frame(uint64_t p_frame) {
 void NGXDLSS::shutdown() {
 #ifdef NGX_DLSS_ENABLED
 	supported.store(false, std::memory_order_relaxed);
+	rr_supported.store(false, std::memory_order_relaxed);
 	stopping = true;
 	if (initialized) {
 		// Submit outstanding graph callbacks and wait for every GPU frame before
@@ -397,14 +446,15 @@ void NGXDLSS::shutdown() {
 #endif
 }
 
-Ref<NGXDLSS::Context> NGXDLSS::create_context(const Size2i &p_internal_size, const Size2i &p_target_size) {
+Ref<NGXDLSS::Context> NGXDLSS::create_context(const Size2i &p_internal_size, const Size2i &p_target_size, bool p_ray_reconstruction) {
 #ifdef NGX_DLSS_ENABLED
-	if (!is_supported() || p_internal_size.x <= 0 || p_internal_size.y <= 0 || p_target_size.x < p_internal_size.x || p_target_size.y < p_internal_size.y) {
+	if (!(p_ray_reconstruction ? is_ray_reconstruction_supported() : is_supported()) || p_internal_size.x <= 0 || p_internal_size.y <= 0 || p_target_size.x < p_internal_size.x || p_target_size.y < p_internal_size.y) {
 		return Ref<Context>();
 	}
 	Ref<ContextNGX> context;
 	context.instantiate();
 	context_count++;
+	context->ray_reconstruction = p_ray_reconstruction;
 	context->internal_size = p_internal_size;
 	context->target_size = p_target_size;
 	if (NVSDK_NGX_FAILED(NVSDK_NGX_VULKAN_AllocateParameters(&context->parameters))) {

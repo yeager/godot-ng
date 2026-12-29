@@ -147,6 +147,7 @@ public:
 
 		void ensure_fsr2(RendererRD::FSR2Effect *p_effect);
 		void ensure_dlss(RendererRD::DLSSEffect *p_effect);
+		void reset_dlss() { dlss_context.unref(); }
 		Ref<RendererRD::DLSSContext> get_dlss_context() const { return dlss_context; }
 		RendererRD::FSR2Context *get_fsr2_context() const { return fsr2_context; }
 

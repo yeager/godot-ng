@@ -32,6 +32,9 @@
 
 #include "core/templates/local_vector.h"
 #include "drivers/ngx/ngx_dlss.h"
+#include "drivers/xess/xess_upscaler.h"
+#include "drivers/fidelityfx/fidelityfx_upscaler.h"
+#include "servers/rendering/rendering_server_enums.h"
 #include "servers/rendering/renderer_rd/shader_rd.h"
 #include "servers/rendering/renderer_rd/shaders/effects/dlss_motion.glsl.gen.h"
 
@@ -60,12 +63,18 @@ public:
 		Vector2 jitter;
 		Projection reprojection;
 		float delta_time = 0.0f;
+		float near_plane = 0;
+		float far_plane = 0;
+		float vertical_fov = 0;
+		RID guides[4];
+		NGXDLSS::RayReconstructionInputs rr;
+		bool reconstruct = false;
 		bool reset = false;
 	};
 	DLSSEffect();
 	~DLSSEffect();
 	void begin_frame();
-	Ref<DLSSContext> create_context(Size2i p_internal_size, Size2i p_target_size, RD::DataFormat p_format);
+	Ref<DLSSContext> create_context(Size2i p_internal_size, Size2i p_target_size, RD::DataFormat p_format, RSE::ViewportScaling3DMode p_mode);
 	void upscale(const Parameters &p_parameters);
 };
 } //namespace RendererRD

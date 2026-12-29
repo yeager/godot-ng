@@ -4750,6 +4750,24 @@
 				Returns whether this engine build includes the optional NVIDIA NGX backend. This does not imply that DLSS is available on the current GPU or rendering backend. Use [method is_dlss_supported] after initializing the Forward+ Vulkan renderer to query runtime support.
 			</description>
 		</method>
+		<method name="is_xess_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns whether the initialized device supports Intel XeSS Super Resolution. A specific resolution or viewport may still require fallback.
+			</description>
+		</method>
+		<method name="is_fidelityfx_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns whether the initialized device supports AMD FidelityFX SDK 2.4 upscaling. A specific resolution or viewport may still require fallback.
+			</description>
+		</method>
+		<method name="is_dlss_rr_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns whether the initialized device supports NVIDIA DLSS Ray Reconstruction. A specific resolution or viewport may still require fallback.
+			</description>
+		</method>
 		<method name="is_dlss_supported" qualifiers="const">
 			<return type="bool" />
 			<description>
@@ -5450,7 +5468,16 @@
 		<constant name="VIEWPORT_SCALING_3D_MODE_DLSS" value="6" enum="ViewportScaling3DMode">
 			NVIDIA DLSS Super Resolution. Requires an NGX-enabled godot-ng build, the Forward+ Vulkan renderer, a supported NVIDIA RTX GPU and driver, and the DLSS runtime beside the executable. Unsupported configurations fall back to bilinear scaling. DLSS provides temporal antialiasing and supports scaling at 1.0 for DLAA. This mode does not enable frame generation or ray reconstruction.
 		</constant>
-		<constant name="VIEWPORT_SCALING_3D_MODE_MAX" value="7" enum="ViewportScaling3DMode">
+		<constant name="VIEWPORT_SCALING_3D_MODE_XESS" value="7" enum="ViewportScaling3DMode">
+			Intel XeSS Super Resolution. Requires single-view Forward+ Vulkan and [method RenderingServer.is_xess_supported].
+		</constant>
+		<constant name="VIEWPORT_SCALING_3D_MODE_FIDELITYFX" value="8" enum="ViewportScaling3DMode">
+			AMD FidelityFX SDK 2.4 upscaling. Requires single-view Forward+ Vulkan and [method RenderingServer.is_fidelityfx_supported].
+		</constant>
+		<constant name="VIEWPORT_SCALING_3D_MODE_DLSS_RR" value="9" enum="ViewportScaling3DMode">
+			NVIDIA DLSS Ray Reconstruction. Requires single-view Forward+ Vulkan and [method RenderingServer.is_dlss_rr_supported]. Supply ray-traced color and call [method RenderSceneBuffersRD.set_ray_reconstruction_guides] every frame.
+		</constant>
+		<constant name="VIEWPORT_SCALING_3D_MODE_MAX" value="10" enum="ViewportScaling3DMode">
 			Represents the size of the [enum ViewportScaling3DMode] enum.
 		</constant>
 		<constant name="VIEWPORT_UPDATE_DISABLED" value="0" enum="ViewportUpdateMode">

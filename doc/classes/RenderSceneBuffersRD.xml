@@ -230,5 +230,15 @@
 				Returns [code]true[/code] if a cached texture exists for this name.
 			</description>
 		</method>
+		<method name="set_ray_reconstruction_guides">
+			<return type="bool" />
+			<param index="0" name="diffuse" type="RID" />
+			<param index="1" name="specular" type="RID" />
+			<param index="2" name="normal_roughness" type="RID" />
+			<param index="3" name="hit_distance" type="RID" />
+			<description>
+				Submit single-sample, sampleable 2D textures at internal resolution from a ray-tracing compositor before upscaling. Supply linear diffuse and specular albedo and signed world normal XYZ with linear roughness in W as RGBA16F. Supply specular hit distance as R16F or R32F. Keep textures alive through rendering. Returns [code]false[/code] for incompatible textures or scaling mode. Submit again each frame.
+			</description>
+		</method>
 	</methods>
 </class>

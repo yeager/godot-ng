@@ -36,6 +36,7 @@
 #include "core/config/project_settings.h"
 #include "core/version.h"
 #include "drivers/ngx/ngx_dlss.h"
+#include "drivers/xess/xess_upscaler.h"
 #include "drivers/vulkan/rendering_device_driver_vulkan.h"
 #include "drivers/vulkan/vulkan_hooks.h"
 
@@ -467,6 +468,11 @@ Error RenderingContextDriverVulkan::_initialize_instance_extensions() {
 			_register_requested_instance_extension(extension, false);
 		}
 	}
+	for (const CharString &extension : XeSSUpscaler::required_instance_extensions()) {
+		if (!requested_instance_extensions.has(extension)) {
+			_register_requested_instance_extension(extension, false);
+		}
+	}
 
 	uint32_t instance_extension_count = 0;
 	VkResult err = vkEnumerateInstanceExtensionProperties(nullptr, &instance_extension_count, nullptr);
@@ -891,6 +897,7 @@ Error RenderingContextDriverVulkan::_create_vulkan_instance(const VkInstanceCrea
 	if (VulkanHooks::get_singleton() != nullptr) {
 		return VulkanHooks::get_singleton()->create_vulkan_instance(p_create_info, r_instance) ? OK : ERR_CANT_CREATE;
 	} else {
+		XeSSUpscaler::check_instance(p_create_info);
 		VkResult err = vkCreateInstance(p_create_info, get_allocation_callbacks(VK_OBJECT_TYPE_INSTANCE), r_instance);
 		ERR_FAIL_COND_V_MSG(err == VK_ERROR_INCOMPATIBLE_DRIVER, ERR_CANT_CREATE,
 				"Cannot find a compatible Vulkan installable client driver (ICD).\n\n"

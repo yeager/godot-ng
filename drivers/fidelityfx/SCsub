@@ -1,0 +1,23 @@
+#!/usr/bin/env python
+from misc.utility.scons_hints import *
+
+from pathlib import Path
+
+Import("env")
+
+backend = env.Clone()
+if env["fidelityfx_sdk_path"]:
+    import runpy
+
+    sdk = Path(env["fidelityfx_sdk_path"]).resolve()
+    if env["platform"] != "windows" or env["arch"] != "x86_64" or not env["vulkan"]:
+        raise ValueError("FidelityFX SDK 2.4 requires Windows x86_64 with Vulkan")
+    runpy.run_path(env.File("#misc/harbortown/fidelityfx_sdk.py").abspath)["verify"](sdk)
+    backend.Append(CPPDEFINES=["FIDELITYFX_ENABLED", "PLATFORM_WINDOWS"])
+    backend.Prepend(CPPPATH=[str(sdk), "#thirdparty/vulkan/include"])
+
+# The renderer references these symbols after the driver archive in link order.
+if env["platform"] in ["windows", "linuxbsd"]:
+    env.Append(LIBS=[backend.Object("fidelityfx_upscaler.cpp")])
+else:
+    backend.add_source_files(env.drivers_sources, "*.cpp")

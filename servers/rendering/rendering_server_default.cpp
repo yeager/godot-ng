@@ -34,6 +34,8 @@
 #include "core/os/os.h"
 #include "core/profiling/profiling.h"
 #include "drivers/ngx/ngx_dlss.h"
+#include "drivers/xess/xess_upscaler.h"
+#include "drivers/fidelityfx/fidelityfx_upscaler.h"
 #include "servers/display/display_server.h"
 #include "servers/rendering/renderer_canvas_cull.h"
 #include "servers/rendering/renderer_scene_cull.h"
@@ -479,6 +481,18 @@ RenderingServerDefault::~RenderingServerDefault() {
 
 bool RenderingServerDefault::has_dlss_support() const {
 	return NGXDLSS::is_compiled();
+}
+
+bool RenderingServerDefault::is_xess_supported() const {
+	return XeSSUpscaler::is_supported();
+}
+
+bool RenderingServerDefault::is_fidelityfx_supported() const {
+	return FidelityFXUpscaler::is_supported();
+}
+
+bool RenderingServerDefault::is_dlss_rr_supported() const {
+	return NGXDLSS::is_ray_reconstruction_supported();
 }
 
 bool RenderingServerDefault::is_dlss_supported() const {

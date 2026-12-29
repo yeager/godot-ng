@@ -35,6 +35,7 @@
 #include "core/os/os.h"
 #include "core/templates/fixed_vector.h"
 #include "drivers/ngx/ngx_dlss.h"
+#include "drivers/xess/xess_upscaler.h"
 #include "drivers/vulkan/vulkan_hooks.h"
 
 #include <thirdparty/misc/smolv.h>
@@ -631,6 +632,11 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
 	_register_requested_device_extension(VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME, false);
 
 	for (const CharString &extension : NGXDLSS::required_device_extensions()) {
+		if (!requested_device_extensions.has(extension)) {
+			_register_requested_device_extension(extension, false);
+		}
+	}
+	for (const CharString &extension : XeSSUpscaler::required_device_extensions(context_driver->instance_get(), physical_device)) {
 		if (!requested_device_extensions.has(extension)) {
 			_register_requested_device_extension(extension, false);
 		}
@@ -1541,7 +1547,7 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 	if (VulkanHooks::get_singleton() != nullptr) {
 		bool device_created = VulkanHooks::get_singleton()->create_vulkan_device(&create_info, &vk_device);
 		ERR_FAIL_COND_V_MSG(!device_created, ERR_CANT_CREATE, "Couldn't create a Vulkan device through the VulkanHooks singleton.");
-	} else {
+	} else if (!XeSSUpscaler::try_create_device(context_driver->instance_get(), physical_device, &create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_DEVICE), &vk_device)) {
 		VkResult err = vkCreateDevice(physical_device, &create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_DEVICE), &vk_device);
 		ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't create Vulkan device (VkResult error %d).", err));
 	}

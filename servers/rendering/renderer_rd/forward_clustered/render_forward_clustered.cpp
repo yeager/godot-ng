@@ -92,7 +92,7 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_voxelgi() 
 
 void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_dlss(RendererRD::DLSSEffect *p_effect) {
 	if (dlss_context.is_null()) {
-		dlss_context = p_effect->create_context(render_buffers->get_internal_size(), render_buffers->get_target_size(), render_buffers->get_base_data_format());
+		dlss_context = p_effect->create_context(render_buffers->get_internal_size(), render_buffers->get_target_size(), render_buffers->get_base_data_format(), render_buffers->get_scaling_3d_mode());
 	}
 }
 
@@ -1789,6 +1789,8 @@ void RenderForwardClustered::_process_sss(Ref<RenderSceneBuffersRD> p_render_buf
 
 void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Color &p_default_bg_color) {
 	NGXDLSS::advance_frame(RSG::rasterizer->get_frame_number());
+	XeSSUpscaler::advance_frame(RSG::rasterizer->get_frame_number());
+	FidelityFXUpscaler::advance_frame(RSG::rasterizer->get_frame_number());
 	dlss_effect->begin_frame();
 	scene_state.used_uniform_buffer_count = 0;
 
@@ -1878,6 +1880,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 	switch (rb->get_scaling_3d_mode()) {
 		case RSE::VIEWPORT_SCALING_3D_MODE_DLSS:
+		case RSE::VIEWPORT_SCALING_3D_MODE_XESS:
+		case RSE::VIEWPORT_SCALING_3D_MODE_FIDELITYFX:
+		case RSE::VIEWPORT_SCALING_3D_MODE_DLSS_RR:
 			scale_type = SCALE_DLSS;
 			break;
 		case RSE::VIEWPORT_SCALING_3D_MODE_FSR2:
@@ -2624,9 +2629,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 			RD::get_singleton()->draw_command_end_label();
 		} else if (scale_type == SCALE_DLSS) {
-			rb_data->ensure_dlss(dlss_effect);
 			RendererRD::DLSSEffect::Parameters params;
-			params.context = rb_data->get_dlss_context();
 			params.color = rb->get_internal_texture(0);
 			params.depth = rb->get_depth_texture(0);
 			params.velocity = rb->get_velocity_buffer(false, 0);
@@ -2639,10 +2642,27 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			const Projection &projection = p_render_data->scene_data->cam_projection;
 			const Transform3D &previous = p_render_data->scene_data->prev_cam_transform;
 			const Transform3D &current = p_render_data->scene_data->cam_transform;
+			params.near_plane = projection.get_z_near();
+			params.far_plane = projection.get_z_far();
+			params.vertical_fov = 2.0f * Math::atan(1.0f / projection[1][1]);
+			if (rb->get_scaling_3d_mode() == RSE::VIEWPORT_SCALING_3D_MODE_DLSS_RR) {
+				if (rb->consume_ray_reconstruction_guides(params.guides)) {
+					params.reconstruct = true;
+					RendererRD::MaterialStorage::store_transform(current.affine_inverse(), params.rr.world_to_view);
+					RendererRD::MaterialStorage::store_camera(correction * projection, params.rr.view_to_clip);
+				} else {
+					WARN_PRINT_ONCE("Ray Reconstruction requires current ray-tracing guides. Using bilinear scaling.");
+					rb_data->reset_dlss();
+				}
+			}
+			if (params.reconstruct || rb->get_scaling_3d_mode() != RSE::VIEWPORT_SCALING_3D_MODE_DLSS_RR) {
+				rb_data->ensure_dlss(dlss_effect);
+				params.context = rb_data->get_dlss_context();
+			}
 			params.reprojection = (correction * previous_projection) * previous.affine_inverse() * current * (correction * projection).inverse();
 			params.reset = previous.origin.distance_squared_to(current.origin) > 25.0f || previous.basis.get_column(2).dot(current.basis.get_column(2)) < .8f;
-			RD::get_singleton()->draw_command_begin_label("DLSS Super Resolution");
-			RENDER_TIMESTAMP("DLSS Super Resolution");
+			RD::get_singleton()->draw_command_begin_label("Temporal vendor upscaling");
+			RENDER_TIMESTAMP("Temporal vendor upscaling");
 			dlss_effect->upscale(params);
 			RD::get_singleton()->draw_command_end_label();
 		} else if (scale_type == SCALE_MFX) {

@@ -1,0 +1,21 @@
+#!/usr/bin/env python
+from misc.utility.scons_hints import *
+
+Import("env")
+
+backend = env.Clone()
+if env["xess_sdk_path"]:
+    import runpy
+    from pathlib import Path
+
+    if env["platform"] != "windows" or env["arch"] != "x86_64" or not env["vulkan"]:
+        raise ValueError("Intel XeSS-SR requires Vulkan on Windows x86_64")
+    sdk = Path(env["xess_sdk_path"]).resolve()
+    runpy.run_path(env.File("#misc/harbortown/xess_sdk.py").abspath)["verify"](sdk)
+    backend.Append(CPPDEFINES=["XESS_SR_ENABLED"])
+    backend.Prepend(CPPPATH=[str(sdk / "inc"), "#thirdparty/vulkan/include"])
+
+if env["platform"] in ["windows", "linuxbsd"]:
+    env.Append(LIBS=[backend.Object("xess_upscaler.cpp")])
+else:
+    backend.add_source_files(env.drivers_sources, "*.cpp")

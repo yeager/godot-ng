@@ -48,7 +48,44 @@ RenderSceneBuffersRD::~RenderSceneBuffersRD() {
 	RendererRD::MaterialStorage::get_singleton()->samplers_rd_free(samplers);
 }
 
+bool RenderSceneBuffersRD::set_ray_reconstruction_guides(RID p_diffuse, RID p_specular, RID p_normal_roughness, RID p_hit_distance) {
+	reconstruction_guides[0] = RID();
+	if (scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_DLSS_RR) {
+		return false;
+	}
+	RID guides[] = { p_diffuse, p_specular, p_normal_roughness, p_hit_distance };
+	RD *rd = RD::get_singleton();
+	for (int i = 0; i < 4; i++) {
+		if (!rd->texture_is_valid(guides[i])) {
+			return false;
+		}
+		const RD::TextureFormat fmt = rd->texture_get_format(guides[i]);
+		if (fmt.texture_type != RD::TEXTURE_TYPE_2D || fmt.samples != RD::TEXTURE_SAMPLES_1 || !(fmt.usage_bits & RD::TEXTURE_USAGE_SAMPLING_BIT) ||
+				fmt.width != uint32_t(internal_size.x) || fmt.height != uint32_t(internal_size.y) ||
+				(i == 3 ? (fmt.format != RD::DATA_FORMAT_R16_SFLOAT && fmt.format != RD::DATA_FORMAT_R32_SFLOAT) : fmt.format != RD::DATA_FORMAT_R16G16B16A16_SFLOAT)) {
+			return false;
+		}
+	}
+	for (int i = 0; i < 4; i++) {
+		reconstruction_guides[i] = guides[i];
+	}
+	reconstruction_frame = rd->get_frames_drawn();
+	return true;
+}
+
+bool RenderSceneBuffersRD::consume_ray_reconstruction_guides(RID *r_guides) {
+	RD *rd = RD::get_singleton();
+	bool valid = reconstruction_frame == rd->get_frames_drawn();
+	for (int i = 0; i < 4; i++) {
+		r_guides[i] = reconstruction_guides[i];
+		reconstruction_guides[i] = RID();
+		valid = valid && r_guides[i].is_valid() && rd->texture_is_valid(r_guides[i]);
+	}
+	return valid;
+}
+
 void RenderSceneBuffersRD::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("set_ray_reconstruction_guides", "diffuse", "specular", "normal_roughness", "hit_distance"), &RenderSceneBuffersRD::set_ray_reconstruction_guides);
 	ClassDB::bind_method(D_METHOD("has_texture", "context", "name"), &RenderSceneBuffersRD::has_texture);
 	ClassDB::bind_method(D_METHOD("create_texture", "context", "name", "data_format", "usage_bits", "texture_samples", "size", "layers", "mipmaps", "unique", "discardable"), &RenderSceneBuffersRD::create_texture);
 	ClassDB::bind_method(D_METHOD("create_texture_from_format", "context", "name", "format", "view", "unique"), &RenderSceneBuffersRD::_create_texture_from_format);
@@ -125,6 +162,7 @@ void RenderSceneBuffersRD::update_samplers() {
 }
 
 void RenderSceneBuffersRD::cleanup() {
+	reconstruction_guides[0] = RID();
 	// Free our data buffers (but don't destroy them)
 	for (KeyValue<StringName, Ref<RenderBufferCustomDataRD>> &E : data_buffers) {
 		E.value->free_data();
@@ -722,7 +760,7 @@ void RenderSceneBuffersRD::ensure_upscaled() {
 	if (!has_upscaled_texture()) {
 		uint32_t usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | (can_be_storage ? RD::TEXTURE_USAGE_STORAGE_BIT : 0) | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT;
 		usage_bits |= RD::TEXTURE_USAGE_INPUT_ATTACHMENT_BIT;
-		if (get_scaling_3d_mode() == RSE::VIEWPORT_SCALING_3D_MODE_DLSS) {
+		if (RSE::uses_vendor_upscaler(get_scaling_3d_mode())) {
 			usage_bits |= RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
 		}
 		create_texture(RB_SCOPE_BUFFERS, RB_TEX_COLOR_UPSCALED, get_base_data_format(), usage_bits, RD::TEXTURE_SAMPLES_1, target_size);

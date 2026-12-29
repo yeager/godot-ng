@@ -29,11 +29,17 @@
     "lib/Windows_x86_64/x64/nvsdk_ngx_s.lib": "7b9a5239c1145af5f645ab472aa066f9ea79db36ac819562312aae69d65f3765",
     "lib/Windows_x86_64/x64/nvsdk_ngx_d.lib": "bc43df9ec032004fde681d3e3afd01cde239e03a0125b822e88674c84287f99c",
     "lib/Windows_x86_64/rel/nvngx_dlss.dll": "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e",
-    "lib/Linux_x86_64/rel/libnvidia-ngx-dlss.so.310.9.16": "30982c937afed85c96b8d313323de9a650a2eec6de1bb0f714b21750f4ce98f6"
+    "lib/Linux_x86_64/rel/libnvidia-ngx-dlss.so.310.9.16": "30982c937afed85c96b8d313323de9a650a2eec6de1bb0f714b21750f4ce98f6",
+    "lib/Linux_x86_64/rel/libnvidia-ngx-dlssd.so.310.9.16": "a5d59de18841f15779039dda567a15dd723ba737915f489271fdb5f109fbfb96",
+    "lib/Windows_x86_64/rel/nvngx_dlssd.dll": "b49435ae346f227feafe7bbe937d88277ea0ee7323975ec06488f377fdb46cee"
   },
   "repository": "NVIDIA/DLSS",
   "runtime": {
     "linuxbsd": "lib/Linux_x86_64/rel/libnvidia-ngx-dlss.so.310.9.16",
     "windows": "lib/Windows_x86_64/rel/nvngx_dlss.dll"
+  },
+  "ray_reconstruction": {
+    "linuxbsd": "lib/Linux_x86_64/rel/libnvidia-ngx-dlssd.so.310.9.16",
+    "windows": "lib/Windows_x86_64/rel/nvngx_dlssd.dll"
   }
 }

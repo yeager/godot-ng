@@ -1252,6 +1252,9 @@ public:
 	virtual bool is_low_end() const override;
 	virtual bool has_dlss_support() const override;
 	virtual bool is_dlss_supported() const override;
+	virtual bool is_xess_supported() const override;
+	virtual bool is_fidelityfx_supported() const override;
+	virtual bool is_dlss_rr_supported() const override;
 
 	virtual void sdfgi_set_debug_probe_select(const Vector3 &p_position, const Vector3 &p_dir) override;
 

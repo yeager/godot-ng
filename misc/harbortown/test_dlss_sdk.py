@@ -77,3 +77,28 @@ class SDKTests(unittest.TestCase):
             with patch.object(sdk, "MANIFEST", metadata), patch.object(sdk.urllib.request, "urlopen") as network:
                 sdk.fetch_sdk(source, "linuxbsd")
                 network.assert_not_called()
+
+    def test_ray_reconstruction_is_opt_in_and_verified(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source, metadata, runtime = self.fixture(root)
+            output = root / "output"
+            rr = runtime.replace("dlss.", "dlssd.")
+            payload = b"ray reconstruction fixture"
+            manifest = json.loads(metadata.read_text())
+            manifest["ray_reconstruction"] = {"linuxbsd": rr}
+            manifest["sha256"][rr] = hashlib.sha256(payload).hexdigest()
+            metadata.write_text(json.dumps(manifest))
+            with patch.object(sdk, "MANIFEST", metadata), patch.object(
+                    sdk.urllib.request, "urlopen", return_value=io.BytesIO(payload)) as network:
+                sdk.fetch_sdk(source, "linuxbsd")
+                network.assert_not_called()
+                sdk.fetch_sdk(source, "linuxbsd", True)
+                network.assert_called_once()
+                sdk.stage_runtime(source, output, "linuxbsd", True)
+                sdk.verify_staged_runtime(output, "linuxbsd", True)
+                with self.assertRaisesRegex(ValueError, "contents"):
+                    sdk.verify_staged_runtime(output, "linuxbsd")
+                (output / Path(rr).name).write_bytes(b"corrupt")
+                with self.assertRaisesRegex(ValueError, "checksum"):
+                    sdk.verify_staged_runtime(output, "linuxbsd", True)

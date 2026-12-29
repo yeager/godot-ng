@@ -62,6 +62,8 @@ if env["opengl3"]:
     SConscript("egl/SCsub")
 
 SConscript("ngx/SCsub")
+SConscript("xess/SCsub")
+SConscript("fidelityfx/SCsub")
 
 # Input drivers
 if env["sdl"] and env["platform"] in ["linuxbsd", "macos", "windows", "ios", "visionos"]:
