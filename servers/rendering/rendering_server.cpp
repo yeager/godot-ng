@@ -3552,6 +3552,8 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("has_os_feature", "feature"), &RenderingServer::has_os_feature);
 	ClassDB::bind_method(D_METHOD("has_dlss_support"), &RenderingServer::has_dlss_support);
 	ClassDB::bind_method(D_METHOD("is_dlss_supported"), &RenderingServer::is_dlss_supported);
+	ClassDB::bind_method(D_METHOD("has_xess_support"), &RenderingServer::has_xess_support);
+	ClassDB::bind_method(D_METHOD("has_fidelityfx_support"), &RenderingServer::has_fidelityfx_support);
 	ClassDB::bind_method(D_METHOD("is_xess_supported"), &RenderingServer::is_xess_supported);
 	ClassDB::bind_method(D_METHOD("is_fidelityfx_supported"), &RenderingServer::is_fidelityfx_supported);
 	ClassDB::bind_method(D_METHOD("is_dlss_rr_supported"), &RenderingServer::is_dlss_rr_supported);

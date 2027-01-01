@@ -483,6 +483,14 @@ bool RenderingServerDefault::has_dlss_support() const {
 	return NGXDLSS::is_compiled();
 }
 
+bool RenderingServerDefault::has_xess_support() const {
+	return XeSSUpscaler::is_compiled();
+}
+
+bool RenderingServerDefault::has_fidelityfx_support() const {
+	return FidelityFXUpscaler::is_compiled();
+}
+
 bool RenderingServerDefault::is_xess_supported() const {
 	return XeSSUpscaler::is_supported();
 }

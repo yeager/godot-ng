@@ -4750,6 +4750,18 @@
 				Returns whether this engine build includes the optional NVIDIA NGX backend. This does not imply that DLSS is available on the current GPU or rendering backend. Use [method is_dlss_supported] after initializing the Forward+ Vulkan renderer to query runtime support.
 			</description>
 		</method>
+		<method name="has_fidelityfx_support" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns whether this engine build includes the optional AMD FidelityFX SDK 2.4 backend. This does not imply that the scaler is available on the current GPU or rendering backend. Use [method is_fidelityfx_supported] after initializing the Forward+ Vulkan renderer to query runtime support.
+			</description>
+		</method>
+		<method name="has_xess_support" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns whether this engine build includes the optional Intel XeSS Super Resolution backend. This does not imply that the scaler is available on the current GPU or rendering backend. Use [method is_xess_supported] after initializing the Forward+ Vulkan renderer to query runtime support.
+			</description>
+		</method>
 		<method name="is_xess_supported" qualifiers="const">
 			<return type="bool" />
 			<description>

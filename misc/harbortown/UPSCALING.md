@@ -23,3 +23,13 @@ A successful SDK-free build only checks fallback behavior. Verify each vendor pa
 Use the [XeSS staging instructions](xess_sdk.md). For AMD, run `python3 misc/harbortown/fidelityfx_sdk.py /path/to/Kits/FidelityFX --stage /path/to/windows-export`. For NVIDIA, add `--ray-reconstruction` to the SDK preparation command. Keep optional runtimes separate from Super Resolution-only exports.
 
 The experimental integration passed Linux editor builds with and without NGX, five NGX SDK tests and Linux software Vulkan fallback captures at three sizes. OpenGL fallback also passed with NGX compiled. XeSS and FidelityFX passed Windows x64 object cross-compilation and staging checks. Hardware execution, full Windows linking, performance and reconstructed image quality remain unverified.
+
+## Compiled-backend queries
+
+`RenderingServer.has_dlss_support()`, `has_xess_support()` and `has_fidelityfx_support()` report what the build contains on any renderer, including OpenGL and headless. The matching `is_*_supported()` methods report the active Forward+ Vulkan device. Run [upscaler_query_probe.gd](upscaler_query_probe.gd) with the expected backends as arguments, for example
+
+```sh
+godot-ng --headless --script misc/harbortown/upscaler_query_probe.gd -- xess fidelityfx
+```
+
+On a Linux build without vendor SDKs the probe passed with no expected backends and failed, as intended, when told to expect XeSS. Builds containing the XeSS or FidelityFX SDK have not run it.

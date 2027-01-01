@@ -1040,6 +1040,8 @@ public:
 	virtual bool is_low_end() const = 0;
 	virtual bool has_dlss_support() const { return false; }
 	virtual bool is_dlss_supported() const { return false; }
+	virtual bool has_xess_support() const { return false; }
+	virtual bool has_fidelityfx_support() const { return false; }
 	virtual bool is_xess_supported() const { return false; }
 	virtual bool is_fidelityfx_supported() const { return false; }
 	virtual bool is_dlss_rr_supported() const { return false; }

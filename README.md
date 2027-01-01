@@ -34,7 +34,7 @@ The default build works without vendor SDKs. To enable a backend, pass its SDK p
 
 Linux software Vulkan and OpenGL tests exercised fallback rendering. XeSS and FidelityFX passed Windows object cross-compilation and staging checks. Full Windows linking for those integrations, vendor GPU execution, image quality and performance remain unverified.
 
-Harbortown Rollabout lists DLSS in its graphics menu when `has_dlss_support()` reports a compiled backend on an NVIDIA adapter. Since game commit `ddd9ae7c` it also lists XeSS and FidelityFX, but only while running Forward+ on Vulkan with the runtime check returning true. XeSS and FidelityFX have no compiled-backend query yet, so the game cannot offer them from OpenGL.
+Harbortown Rollabout lists DLSS in its graphics menu when `has_dlss_support()` reports a compiled backend on an NVIDIA adapter. `has_xess_support()` and `has_fidelityfx_support()` report the other compiled backends, so a game running on OpenGL can offer them before a restart into Forward+ Vulkan. The [query probe](misc/harbortown/upscaler_query_probe.gd) checks all three pairs without a GPU.
 
 ### Not implemented
 
