@@ -30,9 +30,30 @@ The default build works without vendor SDKs. To enable a backend, pass its SDK p
 | [FidelityFX SDK 2.4](misc/harbortown/UPSCALING.md) | Windows | `fidelityfx_sdk_path` pointing to `Kits/FidelityFX` | `is_fidelityfx_supported()` |
 | DLSS Ray Reconstruction | Linux, Windows (MSVC) | `ngx_sdk_path` | `is_dlss_rr_supported()` |
 
-**Ray Reconstruction** requires a separate runtime and a compositor that supplies noisy ray-traced color and calls `RenderSceneBuffersRD.set_ray_reconstruction_guides()` every frame. Missing guides reset temporal history and trigger fallback scaling. See the [guide requirements and runtime staging instructions](misc/harbortown/UPSCALING.md). Frame generation is unavailable.
+**Ray Reconstruction** requires a separate runtime and a compositor that supplies noisy ray-traced color and calls `RenderSceneBuffersRD.set_ray_reconstruction_guides()` every frame. Missing guides reset temporal history and trigger fallback scaling. See the [guide requirements and runtime staging instructions](misc/harbortown/UPSCALING.md).
 
 Linux software Vulkan and OpenGL tests exercised fallback rendering. XeSS and FidelityFX passed Windows object cross-compilation and staging checks. Full Windows linking for those integrations, vendor GPU execution, image quality and performance remain unverified.
+
+Harbortown Rollabout lists DLSS in its graphics menu when `has_dlss_support()` reports a compiled backend on an NVIDIA adapter. Since game commit `ddd9ae7c` it also lists XeSS and FidelityFX, but only while running Forward+ on Vulkan with the runtime check returning true. XeSS and FidelityFX have no compiled-backend query yet, so the game cannot offer them from OpenGL.
+
+### Not implemented
+
+| Feature | Constraint |
+| --- | --- |
+| Frame generation: DLSS Frame Generation, FSR Frame Generation, XeSS Frame Generation | Each takes over presentation and frame pacing, which the engine does not yet hand to an SDK. FSR SDK 2.4 supports frame generation on Vulkan. XeSS Frame Generation is DirectX 12 on Windows only. DLSS Frame Generation goes through Streamline and depends on Reflex |
+| Low latency: NVIDIA Reflex, AMD Anti-Lag 2, Intel XeLL | Not integrated. Streamline 2.14.0 uses `VK_NV_low_latency2` for Reflex on Vulkan. XeLL is DirectX 12 only |
+| Ray-traced lighting for Ray Reconstruction or FSR Ray Regeneration | The engine exposes ray-query APIs but has no scene-level ray-traced lighting to denoise |
+
+The game keeps the per-vendor status in its [vendor feature matrix](https://github.com/yeager/harbortownrollabout/blob/main/docs/graphics-modernization.md#vendor-feature-matrix-2027-01-01).
+
+## Open investigations
+
+These were measured with a local diagnostic patch that is not in this repository. Both ran on a two-core machine with Mesa software rendering, so neither is a GPU result. Details are in the game's [trial notes](https://github.com/yeager/harbortownrollabout/blob/main/docs/test-reviews/draw-order-and-small-part-trials-20270101.md).
+
+| Idea | Result so far |
+| --- | --- |
+| Skip instances in the GLES3 colour pass whose bounds project below a pixel threshold | In the game's city, a 0.5 px threshold removed 3–22% of draw calls and changed at most seven of 729,600 pixels. With Mesa's no-op driver, frame CPU time fell 9–15% in the three views that completed. Distant lamps can lose a glint at night, and motion was not tested. Needs a driving-route comparison on a real GPU |
+| Logarithmic instead of linear depth layers in the GLES3 opaque sort key | Shaded fragments fell 29% in one view and changed by under 2.5% in five others. Frame time stayed within noise. No demonstrated gain |
 
 ## Archived experiments
 
@@ -71,7 +92,7 @@ The full [contribution and patch policy](CONTRIBUTING.md) applies. Send [issues]
 
 ## Builds and compatibility
 
-Use this fork's [releases](https://github.com/yeager/godot-ng/releases) and their source manifests/checksums. Match the editor and export templates from the same engine build; do not substitute official Godot templates for a fork-specific build. The game pins its adopted engine revision independently of later branch changes.
+Use this fork's [releases](https://github.com/yeager/godot-ng/releases) and their source manifests/checksums. Match the editor and export templates from the same engine build; do not substitute official Godot templates for a fork-specific build. The game pins its adopted engine revision independently of later branch changes. As of 2027-01-01 it pins `26443087b`, released as `harbortown-4.8-stable-2`. That revision includes DLSS Super Resolution and predates the XeSS, FidelityFX and Ray Reconstruction work, which is on `main` only.
 
 For source builds, see the [Godot compilation documentation](https://docs.godotengine.org/en/latest/engine_details/development/compiling/) and the [fork build workflow](.github/workflows/harbortown-engine.yml).
 
