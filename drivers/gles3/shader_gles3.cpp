@@ -695,6 +695,8 @@ void ShaderGLES3::_save_to_cache(Version *p_version) {
 }
 
 void ShaderGLES3::_clear_version(Version *p_version) {
+	_forget_current_shader();
+
 	// Variants not compiled yet, just return
 	if (p_version->variants.is_empty()) {
 		return;
@@ -714,6 +716,7 @@ void ShaderGLES3::_clear_version(Version *p_version) {
 }
 
 void ShaderGLES3::_initialize_version(Version *p_version) {
+	_forget_current_shader();
 	ERR_FAIL_COND(p_version->variants.size() > 0);
 	bool use_cache = shader_cache_dir_valid && !(feedback_count > 0 && GLES3::Config::get_singleton()->disable_transform_feedback_shader_cache);
 	if (use_cache && _load_from_cache(p_version)) {

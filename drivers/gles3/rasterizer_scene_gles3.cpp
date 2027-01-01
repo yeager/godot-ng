@@ -3318,6 +3318,17 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 	SceneShaderGLES3::ShaderVariant shader_variant = SceneShaderGLES3::MODE_COLOR; // Assigned to silence wrong -Wmaybe-initialized
 	uint64_t prev_spec_constants = 0;
 
+	// Uniforms are program state. While the same program stays bound, only send values that differ from the previous draw.
+	struct {
+		bool valid = false;
+		Vector3 aabb_position;
+		Vector3 aabb_size;
+		Vector4 uv_scale;
+		uint32_t model_flags = 0;
+		uint32_t instance_offset = 0;
+		uint32_t layer_mask = 0;
+	} prev_uniforms;
+
 	// Specializations constants used by all instances in the scene.
 	uint64_t base_spec_constants = p_params->spec_constant_base_flags;
 
@@ -3841,6 +3852,7 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 
 			if (prev_shader != shader || prev_variant != instance_variant || spec_constants != prev_spec_constants) {
 				bool success = material_storage->shaders.scene_shader.version_bind_shader(shader->version, instance_variant, spec_constants);
+				prev_uniforms.valid = false;
 				if (!success) {
 					break;
 				}
@@ -4087,25 +4099,47 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 			material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::WORLD_TRANSFORM, world_transform, shader->version, instance_variant, spec_constants);
 			{
 				GLES3::Mesh::Surface *s = reinterpret_cast<GLES3::Mesh::Surface *>(surf->surface);
+				Vector3 aabb_position;
+				Vector3 aabb_size(1.0, 1.0, 1.0);
+				Vector4 uv_scale;
 				if (s->format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) {
-					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::COMPRESSED_AABB_POSITION, s->aabb.position, shader->version, instance_variant, spec_constants);
-					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::COMPRESSED_AABB_SIZE, s->aabb.size, shader->version, instance_variant, spec_constants);
-					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::UV_SCALE, s->uv_scale, shader->version, instance_variant, spec_constants);
-				} else {
-					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::COMPRESSED_AABB_POSITION, Vector3(0.0, 0.0, 0.0), shader->version, instance_variant, spec_constants);
-					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::COMPRESSED_AABB_SIZE, Vector3(1.0, 1.0, 1.0), shader->version, instance_variant, spec_constants);
-					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::UV_SCALE, Vector4(0.0, 0.0, 0.0, 0.0), shader->version, instance_variant, spec_constants);
+					aabb_position = s->aabb.position;
+					aabb_size = s->aabb.size;
+					uv_scale = s->uv_scale;
+				}
+				if (!prev_uniforms.valid || prev_uniforms.aabb_position != aabb_position) {
+					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::COMPRESSED_AABB_POSITION, aabb_position, shader->version, instance_variant, spec_constants);
+					prev_uniforms.aabb_position = aabb_position;
+				}
+				if (!prev_uniforms.valid || prev_uniforms.aabb_size != aabb_size) {
+					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::COMPRESSED_AABB_SIZE, aabb_size, shader->version, instance_variant, spec_constants);
+					prev_uniforms.aabb_size = aabb_size;
+				}
+				if (!prev_uniforms.valid || prev_uniforms.uv_scale != uv_scale) {
+					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::UV_SCALE, uv_scale, shader->version, instance_variant, spec_constants);
+					prev_uniforms.uv_scale = uv_scale;
 				}
 			}
 
-			material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::MODEL_FLAGS, inst->flags_cache, shader->version, instance_variant, spec_constants);
-			material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::INSTANCE_OFFSET, uint32_t(inst->shader_uniforms_offset), shader->version, instance_variant, spec_constants);
+			if (!prev_uniforms.valid || prev_uniforms.model_flags != inst->flags_cache) {
+				material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::MODEL_FLAGS, inst->flags_cache, shader->version, instance_variant, spec_constants);
+				prev_uniforms.model_flags = inst->flags_cache;
+			}
+			const uint32_t instance_offset = uint32_t(inst->shader_uniforms_offset);
+			if (!prev_uniforms.valid || prev_uniforms.instance_offset != instance_offset) {
+				material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::INSTANCE_OFFSET, instance_offset, shader->version, instance_variant, spec_constants);
+				prev_uniforms.instance_offset = instance_offset;
+			}
 
 			if (p_pass_mode == PASS_MODE_MATERIAL) {
 				material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::UV_OFFSET, p_params->uv_offset, shader->version, instance_variant, spec_constants);
 			} else if (p_pass_mode == PASS_MODE_COLOR || p_pass_mode == PASS_MODE_COLOR_TRANSPARENT) {
-				material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::LAYER_MASK, inst->layer_mask, shader->version, instance_variant, spec_constants);
+				if (!prev_uniforms.valid || prev_uniforms.layer_mask != inst->layer_mask) {
+					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::LAYER_MASK, inst->layer_mask, shader->version, instance_variant, spec_constants);
+					prev_uniforms.layer_mask = inst->layer_mask;
+				}
 			}
+			prev_uniforms.valid = true;
 
 			// Can be index count or vertex count
 			uint32_t count = 0;
