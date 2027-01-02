@@ -3190,6 +3190,9 @@
 		<member name="rendering/lights_and_shadows/directional_shadow/16_bits" type="bool" setter="" getter="" default="true">
 			Use 16 bits for the directional shadow depth map. Enabling this results in shadows having less precision and may result in shadow acne, but can lead to performance improvements on some devices.
 		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/receiver_floor" type="float" setter="" getter="" default="-100000.0">
+			The lowest global Y position, in meters, of any surface that should receive a shadow from a [DirectionalLight3D]. Objects whose shadow reaches this height before it reaches the visible shadow range are left out of the shadow map. In a mostly flat world with a low sun, this avoids drawing many distant objects. Shadows below this height can be missing, so set it slightly below the lowest visible surface. The default value disables the check.
+		</member>
 		<member name="rendering/lights_and_shadows/directional_shadow/size" type="int" setter="" getter="" default="4096">
 			The directional shadow's size in pixels. Higher values will result in sharper shadows, at the cost of performance. The value is rounded up to the nearest power of 2.
 		</member>

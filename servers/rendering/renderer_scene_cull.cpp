@@ -2372,6 +2372,43 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 		light_frustum_planes.write[4] = Plane(z_vec, z_max + 1e6);
 		light_frustum_planes.write[5] = Plane(-z_vec, -z_min); // z_min is ok, since casters further than far-light plane are not needed
 
+		// With a low light, this volume reaches casters far towards the light, although their shadow
+		// lands on the ground long before the cascade. Cut those off when the lowest receiver is known.
+		static const float NO_RECEIVER_FLOOR = -100000.0;
+		const real_t receiver_floor = GLOBAL_GET_CACHED(float, "rendering/lights_and_shadows/directional_shadow/receiver_floor");
+		if (receiver_floor > NO_RECEIVER_FLOOR && z_vec.y > 0.02) {
+			Vector3 towards_light(z_vec.x, 0, z_vec.z);
+			const real_t run_out = towards_light.length() / z_vec.y; // Shadow length per unit of height.
+			towards_light.normalize();
+			// Where a shadow from a point lands on the floor, measured towards the light.
+			const Vector3 landing = towards_light - Vector3(0, run_out, 0);
+			real_t furthest = 0;
+			bool found = false;
+			for (int j = 0; j < 8; j++) {
+				const bool above = endpoints[j].y >= receiver_floor;
+				if (above) {
+					const real_t at = landing.dot(endpoints[j]);
+					furthest = found ? MAX(furthest, at) : at;
+					found = true;
+				}
+				// Every segment between corners lies inside the cascade, and its edges are among them.
+				for (int k = j + 1; k < 8; k++) {
+					if (above != (endpoints[k].y >= receiver_floor)) {
+						const real_t weight = (receiver_floor - endpoints[j].y) / (endpoints[k].y - endpoints[j].y);
+						const real_t at = landing.dot(endpoints[j].lerp(endpoints[k], weight));
+						furthest = found ? MAX(furthest, at) : at;
+						found = true;
+					}
+				}
+			}
+			if (found) {
+				// Leave room for filtering and the texel padding added to the shadow camera.
+				const real_t margin = soft_shadow_expand + (radius + soft_shadow_expand) * 16.0 / texture_size;
+				const real_t length = landing.length();
+				light_frustum_planes.push_back(Plane(landing / length, furthest / length + margin));
+			}
+		}
+
 		// a pre pass will need to be needed to determine the actual z-near to be used
 
 		z_max = z_vec.dot(center) + radius + pancake_size;
