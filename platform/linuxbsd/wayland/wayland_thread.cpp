@@ -3853,8 +3853,12 @@ void WaylandThread::_poll_events_thread(void *p_data) {
 
 		wl_display_flush(data->wl_display);
 
-		// Wait for the event file descriptor to have new data.
-		poll(&poll_fd, 1, -1);
+		// Check after preparing the read. Otherwise destroy() can complete
+		// its roundtrip between dispatch and poll, leaving us asleep forever.
+		// Once prepared, no other reader can consume the wakeup on its own.
+		if (!data->thread_done.is_set()) {
+			poll(&poll_fd, 1, -1);
+		}
 
 		if (data->thread_done.is_set()) {
 			wl_display_cancel_read(data->wl_display);
