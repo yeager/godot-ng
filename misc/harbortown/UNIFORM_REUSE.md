@@ -53,4 +53,10 @@ Render-thread CPU, method as above, game `f4c2a93` in its default evening light 
 | Tram station | 11,900 | 27.8 → 25.5 ms (−8.0%) |
 | Practice yard | 8,946 | 24.8 → 23.4 ms (−5.7%) |
 
+Single runs varied by up to 10% that afternoon, so the comparison was repeated with four runs per engine. The means changed by −7.2%, −6.1%, −9.3% and −8.6% in the same order.
+
 Mesa llvmpipe with empty draw calls on two cores. No GPU run has been made, and the earlier uniform reuse showed no clear gain on the Radeon.
+
+### Rejected: unchanged light index lists
+
+The lists of omni, spot and area light indices were the next call in that profile, `glUniform1uiv` at 4.8%. A trial kept the lists last sent and skipped equal ones. The probe images matched, and a build that compared only the list length changed six of nine. Over four runs per engine the means changed by +1.7%, −3.4%, +1.3% and −1.3%, which is noise. Neighbouring draws seldom share a list, and the comparison costs about as much as the call. The trial was dropped.
