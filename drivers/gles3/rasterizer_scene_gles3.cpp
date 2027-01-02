@@ -3327,6 +3327,11 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 		uint32_t model_flags = 0;
 		uint32_t instance_offset = 0;
 		uint32_t layer_mask = 0;
+		// Set only by base passes, so tracked apart from the values above.
+		bool light_counts_valid = false;
+		uint32_t omni_light_count = 0;
+		uint32_t spot_light_count = 0;
+		uint32_t area_light_count = 0;
 	} prev_uniforms;
 
 	// Specializations constants used by all instances in the scene.
@@ -3860,6 +3865,7 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 			if (prev_shader != shader || prev_variant != instance_variant || spec_constants != prev_spec_constants) {
 				bool success = material_storage->shaders.scene_shader.version_bind_shader(shader->version, instance_variant, spec_constants);
 				prev_uniforms.valid = false;
+				prev_uniforms.light_counts_valid = false;
 				if (!success) {
 					break;
 				}
@@ -3940,9 +3946,22 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 				// Pass light count and array of light indices for base pass.
 				if ((prev_inst != inst || prev_shader != shader || prev_variant != instance_variant || prev_spec_constants != spec_constants) && pass == 0) {
 					// Rebind the light indices.
-					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::OMNI_LIGHT_COUNT, inst->omni_light_gl_cache.size(), shader->version, instance_variant, spec_constants);
-					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::SPOT_LIGHT_COUNT, inst->spot_light_gl_cache.size(), shader->version, instance_variant, spec_constants);
-					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::AREA_LIGHT_COUNT, inst->area_light_gl_cache.size(), shader->version, instance_variant, spec_constants);
+					const uint32_t omni_light_count = inst->omni_light_gl_cache.size();
+					const uint32_t spot_light_count = inst->spot_light_gl_cache.size();
+					const uint32_t area_light_count = inst->area_light_gl_cache.size();
+					if (!prev_uniforms.light_counts_valid || prev_uniforms.omni_light_count != omni_light_count) {
+						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::OMNI_LIGHT_COUNT, omni_light_count, shader->version, instance_variant, spec_constants);
+						prev_uniforms.omni_light_count = omni_light_count;
+					}
+					if (!prev_uniforms.light_counts_valid || prev_uniforms.spot_light_count != spot_light_count) {
+						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::SPOT_LIGHT_COUNT, spot_light_count, shader->version, instance_variant, spec_constants);
+						prev_uniforms.spot_light_count = spot_light_count;
+					}
+					if (!prev_uniforms.light_counts_valid || prev_uniforms.area_light_count != area_light_count) {
+						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::AREA_LIGHT_COUNT, area_light_count, shader->version, instance_variant, spec_constants);
+						prev_uniforms.area_light_count = area_light_count;
+					}
+					prev_uniforms.light_counts_valid = true;
 
 					if (inst->omni_light_gl_cache.size()) {
 						glUniform1uiv(material_storage->shaders.scene_shader.version_get_uniform(SceneShaderGLES3::OMNI_LIGHT_INDICES, shader->version, instance_variant, spec_constants), inst->omni_light_gl_cache.size(), inst->omni_light_gl_cache.ptr());

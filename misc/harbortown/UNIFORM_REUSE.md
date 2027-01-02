@@ -37,3 +37,21 @@ No GPU, Windows, macOS, mobile, web, multiview or lightmap run has been made. Th
 ## Radeon comparison
 
 The game's [pickup route](https://github.com/yeager/harbortownrollabout/blob/main/docs/test-reviews/fitted-road-20270102.md#pickup-route) compared `84f437b4` with the pinned engine on an integrated Radeon under Weston. Images matched. Three road sections were faster and three slower, so the software result above has not been shown to help on a GPU.
+
+## Light counts
+
+A profile of the game on `e775453c` showed `glUniform1ui` as the most expensive GL call left on the render thread, at 5.7% of its samples. Every base pass draw sent its omni, spot and area light counts, which are zero for most objects. They are now sent only when they differ from the previous draw with the same program.
+
+[light_count_probe.gd](light_count_probe.gd) draws 144 boxes with one shader under seven omni and five spot lights with short ranges, moves and hides the lights, and adds shadows. Its nine images matched `e775453c`. A build that never resends the omni count changed seven of them. The index, uniform and material probes also matched.
+
+Render-thread CPU, method as above, game `f4c2a93` in its default evening light with distant stand-ins active, two runs per engine in ABBA order, 90 frames per view and run:
+
+| View | Draws | Median frame |
+| --- | ---: | --- |
+| Spawn street | 11,300 | 28.0 → 25.2 ms (−10.1%) |
+| West avenue | 9,619 | 22.2 → 20.8 ms (−6.2%) |
+| Tram station | 11,900 | 27.8 → 25.5 ms (−8.0%) |
+| Practice yard | 8,946 | 24.8 → 23.4 ms (−5.7%) |
+
+Mesa llvmpipe with empty draw calls on two cores. No GPU run has been made, and the earlier uniform reuse showed no clear gain on the Radeon.
+
