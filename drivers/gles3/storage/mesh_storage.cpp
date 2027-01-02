@@ -1018,6 +1018,7 @@ void MeshStorage::_mesh_surface_generate_version_for_input_mask(Mesh::Surface::V
 	}
 
 	glGenVertexArrays(1, &v.vertex_array);
+	v.bound_index_buffer = 0;
 	glBindVertexArray(v.vertex_array);
 
 	for (int i = 0; i < RSE::ARRAY_INDEX; i++) {

@@ -3395,6 +3395,9 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 		base_spec_constants |= SceneShaderGLES3::USE_MULTIVIEW;
 	}
 
+	// The same for every draw, and the environment lookup takes a lock.
+	const bool use_sun_scatter = (p_pass_mode == PASS_MODE_COLOR || p_pass_mode == PASS_MODE_COLOR_TRANSPARENT) && p_render_data->directional_light_count > 0 && is_environment(p_render_data->environment) && environment_get_fog_sun_scatter(p_render_data->environment) > 0.001;
+
 	bool should_request_redraw = false;
 	if constexpr (p_pass_mode != PASS_MODE_DEPTH && p_pass_mode != PASS_MODE_MOTION_VECTORS) {
 		// Don't count elements during depth pre-pass or motion vector pass to match the RD renderers.
@@ -3632,6 +3635,7 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 
 			GLuint vertex_array_gl = 0;
 			GLuint index_array_gl = 0;
+			GLuint *bound_index_buffer = nullptr;
 			uint64_t vertex_input_mask = shader->vertex_input_mask;
 			if (((p_pass_mode == PASS_MODE_COLOR || p_pass_mode == PASS_MODE_COLOR_TRANSPARENT) && inst->uses_lightmap) || p_pass_mode == PASS_MODE_MATERIAL) {
 				vertex_input_mask |= 1 << RSE::ARRAY_TEX_UV2;
@@ -3639,9 +3643,9 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 
 			// Skeleton and blend shapes.
 			if (surf->owner->mesh_instance.is_valid()) {
-				mesh_storage->mesh_instance_surface_get_vertex_arrays_and_format(surf->owner->mesh_instance, surf->surface_index, vertex_input_mask, p_pass_mode == PASS_MODE_MOTION_VECTORS, vertex_array_gl);
+				mesh_storage->mesh_instance_surface_get_vertex_arrays_and_format(surf->owner->mesh_instance, surf->surface_index, vertex_input_mask, p_pass_mode == PASS_MODE_MOTION_VECTORS, vertex_array_gl, &bound_index_buffer);
 			} else {
-				mesh_storage->mesh_surface_get_vertex_arrays_and_format(mesh_surface, vertex_input_mask, p_pass_mode == PASS_MODE_MOTION_VECTORS, vertex_array_gl);
+				mesh_storage->mesh_surface_get_vertex_arrays_and_format(mesh_surface, vertex_input_mask, p_pass_mode == PASS_MODE_MOTION_VECTORS, vertex_array_gl, &bound_index_buffer);
 			}
 
 			index_array_gl = mesh_storage->mesh_surface_get_index_buffer(mesh_surface, surf->lod_index);
@@ -3652,8 +3656,8 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 				}
 				prev_vertex_array_gl = vertex_array_gl;
 
-				// Invalidate the previous index array
-				prev_index_array_gl = 0;
+				// The index buffer binding is part of the vertex array.
+				prev_index_array_gl = bound_index_buffer ? *bound_index_buffer : 0;
 			}
 
 			bool use_wireframe = false;
@@ -3670,6 +3674,9 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 				if (index_array_gl != 0) {
 					// Bind index each time so we can use LODs
 					glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, index_array_gl);
+					if (bound_index_buffer) {
+						*bound_index_buffer = index_array_gl;
+					}
 				}
 				prev_index_array_gl = index_array_gl;
 			}
@@ -3753,7 +3760,7 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 							spec_constants |= SceneShaderGLES3::DISABLE_LIGHTMAP;
 						}
 
-						if (p_render_data->directional_light_count > 0 && is_environment(p_render_data->environment) && environment_get_fog_sun_scatter(p_render_data->environment) > 0.001) {
+						if (use_sun_scatter) {
 							spec_constants |= SceneShaderGLES3::USE_SUN_SCATTER;
 						}
 					}
@@ -4252,6 +4259,9 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 			}
 		}
 	}
+
+	// Buffer uploads outside this function must not change the index buffer of a mesh's vertex array.
+	glBindVertexArray(0);
 
 	// Make the actual redraw request
 	if (should_request_redraw) {

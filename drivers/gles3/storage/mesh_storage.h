@@ -77,6 +77,8 @@ struct Mesh {
 			uint32_t current_vertex_buffer = 0;
 			uint32_t prev_vertex_buffer = 0;
 			GLuint vertex_array = 0;
+			// Index buffer recorded in the vertex array, or 0 when unknown.
+			GLuint bound_index_buffer = 0;
 
 			Attrib attribs[RSE::ARRAY_MAX];
 		};
@@ -437,8 +439,18 @@ public:
 		return (s->vertex_count <= 65536 && s->vertex_count > 0) ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT;
 	}
 
+	// r_bound_index_buffer points to the vertex array's recorded index buffer, for callers that keep it up to date.
+	// It is valid until the next version lookup. Other callers may bind any index buffer, so the record is cleared for them.
+	_FORCE_INLINE_ static void _mesh_version_get_index_record(Mesh::Surface::Version &p_version, GLuint **r_bound_index_buffer) {
+		if (r_bound_index_buffer) {
+			*r_bound_index_buffer = &p_version.bound_index_buffer;
+		} else {
+			p_version.bound_index_buffer = 0;
+		}
+	}
+
 	// Use this to cache Vertex Array Objects so they are only generated once
-	_FORCE_INLINE_ void mesh_surface_get_vertex_arrays_and_format(void *p_surface, uint64_t p_input_mask, bool p_uses_motion_vectors, GLuint &r_vertex_array_gl) {
+	_FORCE_INLINE_ void mesh_surface_get_vertex_arrays_and_format(void *p_surface, uint64_t p_input_mask, bool p_uses_motion_vectors, GLuint &r_vertex_array_gl, GLuint **r_bound_index_buffer = nullptr) {
 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
 
 		s->version_lock.lock();
@@ -451,6 +463,7 @@ public:
 			}
 			// We have this version, hooray.
 			r_vertex_array_gl = s->versions[i].vertex_array;
+			_mesh_version_get_index_record(s->versions[i], r_bound_index_buffer);
 			s->version_lock.unlock();
 			return;
 		}
@@ -462,6 +475,7 @@ public:
 		_mesh_surface_generate_version_for_input_mask(s->versions[version], s, p_input_mask, p_uses_motion_vectors);
 
 		r_vertex_array_gl = s->versions[version].vertex_array;
+		_mesh_version_get_index_record(s->versions[version], r_bound_index_buffer);
 
 		s->version_lock.unlock();
 	}
@@ -481,7 +495,7 @@ public:
 
 	// TODO: considering hashing versions with multimesh buffer RID.
 	// Doing so would allow us to avoid specifying multimesh buffer pointers every frame and may improve performance.
-	_FORCE_INLINE_ void mesh_instance_surface_get_vertex_arrays_and_format(RID p_mesh_instance, uint32_t p_surface_index, uint64_t p_input_mask, bool p_uses_motion_vectors, GLuint &r_vertex_array_gl) {
+	_FORCE_INLINE_ void mesh_instance_surface_get_vertex_arrays_and_format(RID p_mesh_instance, uint32_t p_surface_index, uint64_t p_input_mask, bool p_uses_motion_vectors, GLuint &r_vertex_array_gl, GLuint **r_bound_index_buffer = nullptr) {
 		MeshInstance *mi = mesh_instance_owner.get_or_null(p_mesh_instance);
 		ERR_FAIL_NULL(mi);
 		Mesh *mesh = mi->mesh;
@@ -510,6 +524,7 @@ public:
 
 			//we have this version, hooray
 			r_vertex_array_gl = mis->versions[i].vertex_array;
+			_mesh_version_get_index_record(mis->versions[i], r_bound_index_buffer);
 			s->version_lock.unlock();
 			return;
 		}
@@ -521,6 +536,7 @@ public:
 		_mesh_surface_generate_version_for_input_mask(mis->versions[version], s, p_input_mask, p_uses_motion_vectors, mis, current_buffer, previous_buffer);
 
 		r_vertex_array_gl = mis->versions[version].vertex_array;
+		_mesh_version_get_index_record(mis->versions[version], r_bound_index_buffer);
 
 		s->version_lock.unlock();
 	}
