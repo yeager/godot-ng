@@ -60,3 +60,7 @@ Mesa llvmpipe with empty draw calls on two cores. No GPU run has been made, and 
 ### Rejected: unchanged light index lists
 
 The lists of omni, spot and area light indices were the next call in that profile, `glUniform1uiv` at 4.8%. A trial kept the lists last sent and skipped equal ones. The probe images matched, and a build that compared only the list length changed six of nine. Over four runs per engine the means changed by +1.7%, −3.4%, +1.3% and −1.3%, which is noise. Neighbouring draws seldom share a list, and the comparison costs about as much as the call. The trial was dropped.
+
+### Rejected: unchanged world transforms
+
+`glUniformMatrix4fv` for the world transform was 2.2% of render-thread samples. A counting build found that 9.5% of two million draws in four game views had the same transform as the previous draw with the same program. Skipping those would save about 0.2%, so no change was made.
