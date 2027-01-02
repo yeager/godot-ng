@@ -2006,6 +2006,30 @@ RID RenderingServer::_mesh_create_from_surfaces(const TypedArray<Dictionary> &p_
 void RenderingServer::_mesh_add_surface(RID p_mesh, const Dictionary &p_surface) {
 	mesh_add_surface(p_mesh, _dict_to_surf(p_surface));
 }
+
+static Array _surface_lod_data(const RenderingServerTypes::SurfaceData &p_surface) {
+	Array lods;
+	for (int i = 0; i < p_surface.lods.size(); i++) {
+		Dictionary ld;
+		ld["edge_length"] = p_surface.lods[i].edge_length;
+		ld["index_data"] = p_surface.lods[i].index_data;
+		lods.push_back(ld);
+	}
+	return lods;
+}
+
+Dictionary RenderingServer::mesh_surface_get_arrays_with_lods(RID p_mesh, int p_surface) const {
+	// Read back the buffers only once, including on GPU-backed renderers.
+	const RenderingServerTypes::SurfaceData sd = mesh_get_surface(p_mesh, p_surface);
+	ERR_FAIL_COND_V(sd.vertex_count == 0, Dictionary());
+
+	Dictionary result;
+	result["arrays"] = mesh_create_arrays_from_surface_data(sd);
+	result["vertex_count"] = sd.vertex_count;
+	result["lods"] = _surface_lod_data(sd);
+	return result;
+}
+
 Dictionary RenderingServer::_mesh_get_surface(RID p_mesh, int p_idx) {
 	RenderingServerTypes::SurfaceData sd = mesh_get_surface(p_mesh, p_idx);
 
@@ -2027,15 +2051,8 @@ Dictionary RenderingServer::_mesh_get_surface(RID p_mesh, int p_idx) {
 	d["aabb"] = sd.aabb;
 	d["uv_scale"] = sd.uv_scale;
 
-	if (sd.lods.size()) {
-		Array lods;
-		for (int i = 0; i < sd.lods.size(); i++) {
-			Dictionary ld;
-			ld["edge_length"] = sd.lods[i].edge_length;
-			ld["index_data"] = sd.lods[i].index_data;
-			lods.push_back(ld);
-		}
-		d["lods"] = lods;
+	if (!sd.lods.is_empty()) {
+		d["lods"] = _surface_lod_data(sd);
 	}
 
 	if (sd.bone_aabbs.size()) {
@@ -2378,6 +2395,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("mesh_surface_get_material", "mesh", "surface"), &RenderingServer::mesh_surface_get_material);
 	ClassDB::bind_method(D_METHOD("mesh_get_surface", "mesh", "surface"), &RenderingServer::_mesh_get_surface);
 	ClassDB::bind_method(D_METHOD("mesh_surface_get_arrays", "mesh", "surface"), &RenderingServer::mesh_surface_get_arrays);
+	ClassDB::bind_method(D_METHOD("mesh_surface_get_arrays_with_lods", "mesh", "surface"), &RenderingServer::mesh_surface_get_arrays_with_lods);
 	ClassDB::bind_method(D_METHOD("mesh_surface_get_blend_shape_arrays", "mesh", "surface"), &RenderingServer::mesh_surface_get_blend_shape_arrays);
 	ClassDB::bind_method(D_METHOD("mesh_get_surface_count", "mesh"), &RenderingServer::mesh_get_surface_count);
 	ClassDB::bind_method(D_METHOD("mesh_set_custom_aabb", "mesh", "aabb"), &RenderingServer::mesh_set_custom_aabb);

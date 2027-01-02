@@ -2590,6 +2590,15 @@
 				Returns a mesh's surface's buffer arrays.
 			</description>
 		</method>
+		<method name="mesh_surface_get_arrays_with_lods" qualifiers="const">
+			<return type="Dictionary" />
+			<param index="0" name="mesh" type="RID" />
+			<param index="1" name="surface" type="int" />
+			<description>
+				Returns [code]arrays[/code] as in [method mesh_surface_get_arrays], [code]vertex_count[/code] and the raw [code]lods[/code] from [method mesh_get_surface] in a single surface read. The [code]lods[/code] array is empty when there are no additional levels of detail.
+				Each entry contains [code]edge_length[/code] and packed [code]index_data[/code]. Indices are 16 bits for up to 65536 vertices and 32 bits for larger surfaces. Reading GPU buffers may stall rendering.
+			</description>
+		</method>
 		<method name="mesh_surface_get_attribute_buffer_rd_rid" qualifiers="const">
 			<return type="RID" />
 			<param index="0" name="mesh" type="RID" />
