@@ -676,6 +676,10 @@ WorkerThreadPool::GroupID WorkerThreadPool::_add_group_task(const Callable &p_ca
 
 	} else {
 		group->tasks_used = p_tasks;
+		group->callable = p_callable;
+		group->native_group_func = p_func;
+		group->native_func_userdata = p_userdata;
+		group->template_userdata = p_template_userdata;
 		tasks_posted = (Task **)alloca(sizeof(Task *) * p_tasks);
 		for (int i = 0; i < p_tasks; i++) {
 			Task *task = task_allocator.alloc();
@@ -737,6 +741,37 @@ void WorkerThreadPool::wait_for_group_task_completion(GroupID p_group) {
 		if (this == singleton) {
 			_unlock_unlockable_mutexes();
 		}
+
+		// Run elements here instead of only waiting. Every pool thread can be busy or blocked,
+		// for example in a call that waits for the very thread that is waiting here.
+		{
+			bool do_post = false;
+			while (true) {
+				uint32_t work_index = group->index.postincrement();
+				if (work_index >= group->max) {
+					break;
+				}
+				if (group->native_group_func) {
+					group->native_group_func(group->native_func_userdata, work_index);
+				} else if (group->template_userdata) {
+					group->template_userdata->callback_indexed(work_index);
+				} else {
+					group->callable.call(work_index);
+				}
+				if (group->completed_index.increment() == group->max) {
+					do_post = true;
+				}
+			}
+			if (do_post) {
+				// Same duties as the task that completes the last element.
+				if (group->template_userdata) {
+					memdelete(group->template_userdata);
+				}
+				group->done_semaphore.post();
+				group->completed.set_to(true);
+			}
+		}
+
 		group->done_semaphore.wait();
 		if (this == singleton) {
 			_lock_unlockable_mutexes();
