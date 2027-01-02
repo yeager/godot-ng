@@ -2298,10 +2298,19 @@ void GLTFDocument::_parse_image_save_image(Ref<GLTFState> p_state, const Vector<
 	}
 	// This handles the case of HANDLE_BINARY_IMAGE_MODE_EMBED_AS_UNCOMPRESSED, and it also serves
 	// as a fallback for HANDLE_BINARY_IMAGE_MODE_EXTRACT_TEXTURES when this is not the editor.
+	// glTF samplers use mipmaps unless the file says otherwise, so the texture needs them.
+	// The source image stays as decoded, because channel repacking reads it later.
+	Ref<Image> texture_image = p_image;
+	if (!p_image->is_compressed() && !p_image->has_mipmaps()) {
+		texture_image = p_image->duplicate();
+		if (texture_image->generate_mipmaps() != OK) {
+			texture_image = p_image;
+		}
+	}
 	Ref<ImageTexture> tex;
 	tex.instantiate();
 	tex->set_name(p_image->get_name());
-	tex->set_image(p_image);
+	tex->set_image(texture_image);
 	p_state->images.push_back(tex);
 	p_state->source_images.push_back(p_image);
 }
