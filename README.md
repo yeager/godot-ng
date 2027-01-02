@@ -58,6 +58,7 @@ These were measured with a local diagnostic patch that is not in this repository
 | Idea | Result so far |
 | --- | --- |
 | Skip instances in the GLES3 colour pass whose bounds project below a pixel threshold | In the game's city, a 0.5 px threshold removed 3–22% of draw calls and changed at most seven of 729,600 pixels. With Mesa's no-op driver, frame CPU time fell 9–15% in the three views that completed. Distant lamps can lose a glint at night, and motion was not tested. Needs a driving-route comparison on a real GPU |
+| Pool tasks that wait for the renderer | With `--render-thread separate`, the render thread runs as a worker pool task and waits for pool workers during occlusion culling. A pool task that makes a synchronous RenderingServer call, such as reading a mesh, can then freeze the game when no other worker is free. It happened in the game on two hardware threads and was fixed there by reading through `call_on_render_thread`. The engine still allows it |
 | Group Compatibility materials with equal content | Sorting by content lowered software CPU medians by 3–10% in four views, but one coplanar vehicle marking disappeared. Skipping equal binds without sorting gave nothing above the noise. See the [trial and next steps](misc/harbortown/MATERIAL_CONTENT_TRIAL.md) |
 | Logarithmic instead of linear depth layers in the GLES3 opaque sort key | Shaded fragments fell 29% in one view and changed by under 2.5% in five others. Frame time stayed within noise. No demonstrated gain |
 
