@@ -1,4 +1,26 @@
-Godot-ng 4.8 stable, Harbortown stable engine build 2.
+Godot-ng 4.8 stable, Harbortown stable engine build 3.
+
+Build 3 collects the Compatibility renderer, culling and threading work since build 2. Every change below has an asset-free probe or notes under misc/harbortown. The new code was checked on Linux with software rendering, and part of it on AMD integrated graphics. It has not run on Windows, macOS or a discrete GPU, so no frame-rate gain is claimed for those.
+
+The Compatibility scene renderer resolves uniform locations from the bound shader, skips per-draw uniforms and light counts that match the previous draw, skips index buffer binds that a mesh's vertex array already holds, and evaluates sun scatter once per list. Images and draw counts matched in the probes and in game views. Render-thread CPU fell in software runs. A Radeon comparison of the uniform and index changes showed no clear frame-time difference.
+
+A thread that waits for a group of worker pool tasks now runs the group's elements as well. This removes a freeze with a separate render thread on machines with few hardware threads, where pool tasks waited for the render thread while it waited for pool workers.
+
+The occlusion culling module no longer counts its padding element as a vertex. Embree previously read four bytes past the occluder buffer on each rebuild, which AddressSanitizer reported at game start.
+
+An optional project setting, rendering/lights_and_shadows/directional_shadow/receiver_floor, leaves out casters whose shadow lands before the visible shadow range. It is off by default. Shadow casters are also tested against the cascade volume before the tighter light culler.
+
+GLTFDocument generates mipmaps for textures in GLB and glTF files that a running game loads. This adds about a third to the memory of those textures.
+
+Nearby renderer volume queries are cached per scenario and invalidated on any volume change. RenderingServer.mesh_surface_get_arrays_with_lods returns arrays, vertex count and packed detail levels from one surface read. An optional cache for small static Compatibility mesh uploads is off by default. Primitive statistics count visible instances with and without LOD.
+
+Adds experimental Vulkan support for Intel XeSS, AMD FidelityFX SDK 2.4 and NVIDIA DLSS Ray Reconstruction beside DLSS Super Resolution, and reports the compiled backends on every renderer. These paths are build options and have not been evaluated on the hardware they target. The packaged runtimes are unchanged from build 2.
+
+Wayland: the last window can close even if the shutdown roundtrip has already finished.
+
+Uses the template identity 4.8.stable_harbortown3. Build 2 and older releases are unchanged.
+
+Earlier builds, retained:
 
 Adds an opt-in scene-authored simulation clock for GPUParticles3D in GLES3 and RenderingDevice. Harbortown uses it for rain and snow so duplicate renderer draws do not advance weather beyond the submitted game state. Emitters that do not opt in retain the existing renderer clock. A submitted gap is capped at 0.1 seconds to avoid a catch-up burst, and activation or restart rebases the particle clock. Invalid and backward clock values are rejected before changing the node state.
 
