@@ -1,6 +1,6 @@
 # godot-ng
 
-An independent [Godot Engine](https://godotengine.org) fork for [Harbortown Rollabout](https://github.com/yeager/harbortownrollabout), focused on rendering correctness, practical performance and reproducible engine improvements. The engine is based on **Godot 4.8 stable**. This fork is maintained in [yeager/godot-ng](https://github.com/yeager/godot-ng) and is not an official Godot distribution.
+An independent [Godot Engine](https://godotengine.org) fork focused on rendering correctness, practical performance and reproducible engine improvements. Its first user is the game [Harbortown Rollabout](https://github.com/yeager/harbortownrollabout), which keeps its own measurements and engine notes in [its repository](https://github.com/yeager/harbortownrollabout/tree/main/docs/engine). The engine is based on **Godot 4.8 stable**. This fork is maintained in [yeager/godot-ng](https://github.com/yeager/godot-ng) and is not an official Godot distribution.
 
 ## What has changed
 
@@ -8,16 +8,16 @@ The following changes are present in this repository. Implemented functionality 
 
 | Change | Behavior and verification |
 | --- | --- |
-| **Perspective occlusion far plane** | Corrects the ray's far limit for a camera-space far plane, preventing corner objects from disappearing without a blocking occluder. Orthographic rays are unchanged. The asset-free regression and local camera checks are described in the [historical occlusion notes](HARBORTOWN.md). Those notes describe the original RC2 experiment; the current base is stable 4.8. |
+| **Perspective occlusion far plane** | Corrects the ray's far limit for a camera-space far plane, preventing corner objects from disappearing without a blocking occluder. Orthographic rays are unchanged. The asset-free regression and local camera checks are described in the [historical occlusion notes](misc/harbortown/OCCLUSION_FAR_PLANE.md). Those notes describe the original RC2 experiment; the current base is stable 4.8. |
 | **Large-scene index-resource capacity** | Raises the index-buffer and index-array RID pool ceilings to 4,194,304 with on-demand allocation. The [capacity notes and lifecycle probe](misc/harbortown/INDEX_CAPACITY.md) document crossing the former limit and releasing resources. This is a startup/capacity correction, not an FPS result. |
-| **Uniform reuse in the Compatibility renderer** | Resolves uniform locations from the bound shader and skips per-draw uniforms that match the previous draw. Images and draw counts were identical in a probe and eight game views. Render-thread CPU medians fell in 15 of 16 software runs. See the [measurements and limits](misc/harbortown/UNIFORM_REUSE.md). GPU and Windows runs remain. |
-| **Collaborative wait for worker pool groups** | A thread that waits for a group of pool tasks now runs its elements too. Before, the game could freeze with `--render-thread separate` when pool tasks read meshes while the render thread waited for pool workers, and nested groups could freeze on their own. Two probes froze before and finish now. See the [cases and checks](misc/harbortown/GROUP_WAIT.md). |
-| **Occluder vertex padding** | The occlusion culling module counted its padding element as a vertex, so Embree read four bytes past the buffer each time occluders were rebuilt. AddressSanitizer reported it at game start. With the correct count the game ran a full start, three lightings and shutdown without a report. |
+| **Uniform reuse in the Compatibility renderer** | Resolves uniform locations from the bound shader and skips per-draw uniforms that match the previous draw. Images and draw counts were identical in a probe and eight Harbortown Rollabout views. Render-thread CPU medians fell in 15 of 16 software runs. See the [measurements and limits](misc/harbortown/UNIFORM_REUSE.md). GPU and Windows runs remain. |
+| **Collaborative wait for worker pool groups** | A thread that waits for a group of pool tasks now runs its elements too. Before, a game could freeze with `--render-thread separate` when pool tasks read meshes while the render thread waited for pool workers, and nested groups could freeze on their own. Two probes froze before and finish now. See the [cases and checks](misc/harbortown/GROUP_WAIT.md). |
+| **Occluder vertex padding** | The occlusion culling module counted its padding element as a vertex, so Embree read four bytes past the buffer each time occluders were rebuilt. AddressSanitizer reported it when Harbortown Rollabout started. With the correct count that game ran a full start, three lightings and shutdown without a report. |
 | **Receiver floor for directional shadows** | An optional project setting leaves out casters whose shadow lands before the visible shadow range. City views with a low sun drew 18–26% fewer primitives in three of four cases, with matching images. Off by default. See the [rules, measurements and limits](misc/harbortown/SHADOW_RECEIVER_FLOOR.md). GPU runs remain. |
 | **Mipmaps for glTF textures loaded at run time** | `GLTFDocument` now generates mipmaps when a running game loads a GLB or glTF file, as the samplers expect. Without them, distant textures flickered. They add a third to texture memory and some load time. A [probe](misc/harbortown/gltf_runtime_mipmaps_probe.gd) covers PNG, JPEG and WebP. The separate FBX loader is unchanged. |
 | **Optional Compatibility mesh cache** | Set `rendering/gl_compatibility/static_mesh_cache_mib` before launch to reuse small static uploads during mesh reads. Defaults to zero. See the [memory tradeoff and test steps](misc/harbortown/STATIC_MESH_CACHE.md). |
 | **Single mesh surface read** | `RenderingServer.mesh_surface_get_arrays_with_lods` returns decoded arrays, vertex count and packed detail levels together. This avoids fetching the same buffers twice when building distant vehicles. GPU readback can still stall rendering. The [surface probe](misc/harbortown/surface_read_probe.gd) checks compressed geometry and both index widths on Linux headless, OpenGL and Vulkan. |
-| **Recorded index buffers in the Compatibility renderer** | Skips index buffer binds that a mesh's vertex array already holds and evaluates sun scatter once per list. Two probes and four game views were image-identical, and software render-thread CPU medians fell in all 16 runs. See the [rules, measurements and limits](misc/harbortown/INDEX_BINDING.md). GPU and Windows runs remain. |
+| **Recorded index buffers in the Compatibility renderer** | Skips index buffer binds that a mesh's vertex array already holds and evaluates sun scatter once per list. Two probes and four Harbortown Rollabout views were image-identical, and software render-thread CPU medians fell in all 16 runs. See the [rules, measurements and limits](misc/harbortown/INDEX_BINDING.md). GPU and Windows runs remain. |
 | **VRS palette conversion and capability queries** | Corrects the documented fragment-shading-rate palette and reciprocal density-map encoding; exposes attachment-VRS and multiview capability enums to scripts. [Production-shader conversion tests](misc/harbortown/VRS.md) cover ordinary and two-view output. Actual attachment-VRS execution, XR output and performance still need hardware validation. |
 | **Optional Vulkan upscaling** | Adds NVIDIA DLSS Super Resolution and experimental support for Intel XeSS, AMD FidelityFX SDK 2.4 and NVIDIA DLSS Ray Reconstruction. See [build options and verification](#optional-vulkan-upscaling). |
 | **Wayland activation without an input seat** | Guards missing seat state before reading event serials and omits optional seat data when none exists. The [activation notes and graphical probe](misc/harbortown/WAYLAND_ACTIVATION.md) cover a seatless compositor and ordinary X11/Wayland requests, with explicit verification limits. |
@@ -43,7 +43,7 @@ The default build works without vendor SDKs. To enable a backend, pass its SDK p
 
 Linux software Vulkan and OpenGL tests exercised fallback rendering. XeSS and FidelityFX passed Windows object cross-compilation and staging checks. Full Windows linking for those integrations, vendor GPU execution, image quality and performance remain unverified.
 
-Harbortown Rollabout lists DLSS in its graphics menu when `has_dlss_support()` reports a compiled backend on an NVIDIA adapter. `has_xess_support()` and `has_fidelityfx_support()` report the other compiled backends, so a game running on OpenGL can offer them before a restart into Forward+ Vulkan. The [query probe](misc/harbortown/upscaler_query_probe.gd) checks all three pairs without a GPU.
+`has_dlss_support()` reports a compiled DLSS backend on an NVIDIA adapter. `has_xess_support()` and `has_fidelityfx_support()` report the other compiled backends, so a game running on OpenGL can offer them before a restart into Forward+ Vulkan. The [query probe](misc/harbortown/upscaler_query_probe.gd) checks all three pairs without a GPU.
 
 ### Not implemented
 
@@ -53,16 +53,16 @@ Harbortown Rollabout lists DLSS in its graphics menu when `has_dlss_support()` r
 | Low latency: NVIDIA Reflex, AMD Anti-Lag 2, Intel XeLL | Not integrated. Streamline 2.14.0 uses `VK_NV_low_latency2` for Reflex on Vulkan. XeLL is DirectX 12 only |
 | Ray-traced lighting for Ray Reconstruction or FSR Ray Regeneration | The engine exposes ray-query APIs but has no scene-level ray-traced lighting to denoise |
 
-The game keeps the per-vendor status in its [vendor feature matrix](https://github.com/yeager/harbortownrollabout/blob/main/docs/graphics-modernization.md#vendor-feature-matrix-2027-01-01).
+Harbortown Rollabout keeps a per-vendor status in its [vendor feature matrix](https://github.com/yeager/harbortownrollabout/blob/main/docs/graphics-modernization.md#vendor-feature-matrix-2027-01-01).
 
 ## Open investigations
 
-These were measured with a local diagnostic patch that is not in this repository. Both ran on a two-core machine with Mesa software rendering, so neither is a GPU result. Details are in the game's [trial notes](https://github.com/yeager/harbortownrollabout/blob/main/docs/test-reviews/draw-order-and-small-part-trials-20270101.md).
+These were measured with a local diagnostic patch that is not in this repository. Both ran on a two-core machine with Mesa software rendering, so neither is a GPU result. Details are in Harbortown Rollabout's [trial notes](https://github.com/yeager/harbortownrollabout/blob/main/docs/test-reviews/draw-order-and-small-part-trials-20270101.md).
 
 | Idea | Result so far |
 | --- | --- |
-| Skip instances in the GLES3 colour pass whose bounds project below a pixel threshold | In the game's city, a 0.5 px threshold removed 3–22% of draw calls and changed at most seven of 729,600 pixels. With Mesa's no-op driver, frame CPU time fell 9–15% in the three views that completed. Distant lamps can lose a glint at night, and motion was not tested. Needs a driving-route comparison on a real GPU |
-| Group Compatibility materials with equal content | Sorting by content lowered software CPU medians by 3–10% in four views, but one coplanar vehicle marking disappeared. Skipping equal binds without sorting gave nothing above the noise. See the [trial and next steps](misc/harbortown/MATERIAL_CONTENT_TRIAL.md) |
+| Skip instances in the GLES3 colour pass whose bounds project below a pixel threshold | In Harbortown Rollabout's city, a 0.5 px threshold removed 3–22% of draw calls and changed at most seven of 729,600 pixels. With Mesa's no-op driver, frame CPU time fell 9–15% in the three views that completed. Distant lamps can lose a glint at night, and motion was not tested. Needs a driving-route comparison on a real GPU |
+| Group Compatibility materials with equal content | Sorting by content lowered software CPU medians by 3–10% in four views, but one coplanar vehicle marking disappeared. Skipping equal binds without sorting gave nothing above the noise. See the [trial and next steps](https://github.com/yeager/harbortownrollabout/blob/main/docs/engine/material-content-trial.md) |
 | Logarithmic instead of linear depth layers in the GLES3 opaque sort key | Shaded fragments fell 29% in one view and changed by under 2.5% in five others. Frame time stayed within noise. No demonstrated gain |
 
 ## Archived experiments
@@ -102,7 +102,7 @@ The full [contribution and patch policy](CONTRIBUTING.md) applies. Send [issues]
 
 ## Builds and compatibility
 
-Use this fork's [releases](https://github.com/yeager/godot-ng/releases) and their source manifests/checksums. Match the editor and export templates from the same engine build; do not substitute official Godot templates for a fork-specific build. The game pins its adopted engine revision independently of later branch changes. As of 2027-01-01 it pins `26443087b`, released as `harbortown-4.8-stable-2`. That revision includes DLSS Super Resolution and predates the XeSS, FidelityFX and Ray Reconstruction work, which is on `main` only.
+Use this fork's [releases](https://github.com/yeager/godot-ng/releases) and their source manifests/checksums. Match the editor and export templates from the same engine build; do not substitute official Godot templates for a fork-specific build. A project should pin one engine release and its checksums independently of later branch changes. Release `harbortown-4.8-stable-2` (`26443087b`) includes DLSS Super Resolution and predates the XeSS, FidelityFX and Ray Reconstruction work.
 
 For source builds, see the [Godot compilation documentation](https://docs.godotengine.org/en/latest/engine_details/development/compiling/) and the [fork build workflow](.github/workflows/harbortown-engine.yml).
 

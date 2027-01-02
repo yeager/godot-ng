@@ -21,4 +21,4 @@ Both probes run on two hardware threads with Mesa llvmpipe.
 
 Both probes also finished under AddressSanitizer without a report. The index, uniform and shadow floor probes gave the same images as before. The game started, prepared its distant stand-ins, rendered three lightings and quit in both thread modes.
 
-Render-thread CPU medians in four game views without a render thread changed by −5.3%, −1.8%, +1.2% and −1.4%, which is within the noise of two runs per engine. No timing was made with a render thread, and nothing was run on a GPU or on Windows.
+Measurements with Harbortown Rollabout as the workload are in that project's [engine measurements](https://github.com/yeager/harbortownrollabout/blob/main/docs/engine/measurements.md#group-wait).
