@@ -54,4 +54,3 @@ Render-thread CPU, method as above, game `f4c2a93` in its default evening light 
 | Practice yard | 8,946 | 24.8 → 23.4 ms (−5.7%) |
 
 Mesa llvmpipe with empty draw calls on two cores. No GPU run has been made, and the earlier uniform reuse showed no clear gain on the Radeon.
-
