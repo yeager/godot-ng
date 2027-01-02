@@ -24,3 +24,7 @@ Game `0d13439b` in its default evening light, Compatibility renderer, 960 × 760
 | Practice yard | 9,031 → 9,031 | unchanged | +0.1% | +2.4% |
 
 The last view had nothing to leave out and shows the noise level. All runs used Mesa llvmpipe. GPU time, Windows, the RenderingDevice renderers and multiview have not been measured, although the culling code is shared.
+
+## Test order for shadow casters
+
+For each instance and cascade the scene cull first ran the light culler's tight plane test and then the cascade volume test. Both only read, so the cheaper volume test now runs first. In two profiles per build of the game's evening view on `e6772c0`, the two functions together fell from 7.9% and 7.8% of all samples to 6.7% and 7.1%. That is about one percentage point, too small to show in frame timings. Nineteen probe images with their draw counts and the 72 receiver floor views were unchanged.
