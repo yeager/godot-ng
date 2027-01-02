@@ -50,6 +50,15 @@ struct MeshInstance;
 
 struct Mesh {
 	struct Surface {
+		struct Upload {
+			Vector<uint8_t> vertices;
+			Vector<uint8_t> attributes;
+			Vector<uint8_t> indices;
+			Vector<RenderingServerTypes::SurfaceData::LOD> lods;
+			uint64_t bytes = 0;
+		};
+		Upload *upload = nullptr;
+
 		struct Attrib {
 			bool enabled;
 			bool integer;
@@ -252,6 +261,9 @@ private:
 	} skeleton_shader;
 
 	/* Mesh */
+
+	uint64_t upload_bytes_available = 0;
+	void _discard_upload(Mesh::Surface &p_surface);
 
 	mutable RID_Owner<Mesh, true> mesh_owner;
 

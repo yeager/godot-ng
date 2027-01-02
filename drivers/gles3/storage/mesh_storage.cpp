@@ -32,6 +32,7 @@
 
 #ifdef GLES3_ENABLED
 
+#include "core/config/project_settings.h"
 #include "drivers/gles3/storage/config.h"
 #include "drivers/gles3/storage/texture_storage.h"
 #include "drivers/gles3/storage/utilities.h"
@@ -48,6 +49,8 @@ MeshStorage *MeshStorage::get_singleton() {
 
 MeshStorage::MeshStorage() {
 	singleton = this;
+	const int cache_mib = GLOBAL_GET("rendering/gl_compatibility/static_mesh_cache_mib");
+	upload_bytes_available = uint64_t(CLAMP(cache_mib, 0, 512)) << 20;
 
 	{
 		skeleton_shader.shader.initialize();
@@ -429,6 +432,23 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 	}
 	mesh->skeleton_aabb_version = 0;
 
+	// Keep small static uploads in allocation order. Use the original unpadded vertex bytes.
+	if (upload_bytes_available && !(s->format & RSE::ARRAY_FLAG_USE_DYNAMIC_UPDATE) && !mesh->blend_shape_count && !s->skin_buffer) {
+		uint64_t bytes = new_surface.vertex_data.size() + new_surface.attribute_data.size() + new_surface.index_data.size();
+		for (const auto &lod : new_surface.lods) {
+			bytes += lod.index_data.size();
+		}
+		if (bytes && bytes <= 65536 && bytes <= upload_bytes_available) {
+			s->upload = memnew(Mesh::Surface::Upload);
+			s->upload->vertices = new_surface.vertex_data;
+			s->upload->attributes = new_surface.attribute_data;
+			s->upload->indices = new_surface.index_data;
+			s->upload->lods = new_surface.lods;
+			s->upload->bytes = bytes;
+			upload_bytes_available -= bytes;
+		}
+	}
+
 	s->material = new_surface.material;
 
 	mesh->surfaces = (Mesh::Surface **)memrealloc(mesh->surfaces, sizeof(Mesh::Surface *) * (mesh->surface_count + 1));
@@ -450,8 +470,17 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 	mesh->material_cache.clear();
 }
 
+void MeshStorage::_discard_upload(Mesh::Surface &p_surface) {
+	if (p_surface.upload) {
+		upload_bytes_available += p_surface.upload->bytes;
+		memdelete(p_surface.upload);
+		p_surface.upload = nullptr;
+	}
+}
+
 void MeshStorage::_mesh_surface_clear(Mesh *mesh, int p_surface) {
 	Mesh::Surface &s = *mesh->surfaces[p_surface];
+	_discard_upload(s);
 
 	if (s.vertex_buffer != 0) {
 		GLES3::Utilities::get_singleton()->buffer_free_data(s.vertex_buffer);
@@ -544,6 +573,7 @@ void MeshStorage::mesh_surface_update_vertex_region(RID p_mesh, int p_surface, i
 
 	uint64_t data_size = p_data.size();
 	ERR_FAIL_COND(p_offset + data_size > mesh->surfaces[p_surface]->vertex_buffer_size);
+	_discard_upload(*mesh->surfaces[p_surface]);
 	const uint8_t *r = p_data.ptr();
 
 	glBindBuffer(GL_ARRAY_BUFFER, mesh->surfaces[p_surface]->vertex_buffer);
@@ -559,6 +589,7 @@ void MeshStorage::mesh_surface_update_attribute_region(RID p_mesh, int p_surface
 
 	uint64_t data_size = p_data.size();
 	ERR_FAIL_COND(p_offset + data_size > mesh->surfaces[p_surface]->attribute_buffer_size);
+	_discard_upload(*mesh->surfaces[p_surface]);
 	const uint8_t *r = p_data.ptr();
 
 	glBindBuffer(GL_ARRAY_BUFFER, mesh->surfaces[p_surface]->attribute_buffer);
@@ -574,6 +605,7 @@ void MeshStorage::mesh_surface_update_skin_region(RID p_mesh, int p_surface, int
 
 	uint64_t data_size = p_data.size();
 	ERR_FAIL_COND(p_offset + data_size > mesh->surfaces[p_surface]->skin_buffer_size);
+	_discard_upload(*mesh->surfaces[p_surface]);
 	const uint8_t *r = p_data.ptr();
 
 	glBindBuffer(GL_ARRAY_BUFFER, mesh->surfaces[p_surface]->skin_buffer);
@@ -589,6 +621,7 @@ void MeshStorage::mesh_surface_update_index_region(RID p_mesh, int p_surface, in
 
 	uint64_t data_size = p_data.size();
 	ERR_FAIL_COND(p_offset + data_size > mesh->surfaces[p_surface]->index_buffer_size);
+	_discard_upload(*mesh->surfaces[p_surface]);
 	const uint8_t *r = p_data.ptr();
 
 	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, mesh->surfaces[p_surface]->index_buffer);
@@ -623,6 +656,22 @@ RenderingServerTypes::SurfaceData MeshStorage::mesh_get_surface(RID p_mesh, int 
 
 	RenderingServerTypes::SurfaceData sd;
 	sd.format = s.format;
+	sd.vertex_count = s.vertex_count;
+	sd.index_count = s.index_count;
+	sd.primitive = s.primitive;
+	sd.aabb = s.aabb;
+	sd.bone_aabbs = s.bone_aabbs;
+	sd.mesh_to_skeleton_xform = s.mesh_to_skeleton_xform;
+	sd.uv_scale = s.uv_scale;
+
+	if (s.upload) {
+		sd.vertex_data = s.upload->vertices;
+		sd.attribute_data = s.upload->attributes;
+		sd.index_data = s.upload->indices;
+		sd.lods = s.upload->lods;
+		return sd;
+	}
+
 	if (s.vertex_buffer != 0) {
 		sd.vertex_data = Utilities::buffer_get_data(GL_ARRAY_BUFFER, s.vertex_buffer, s.vertex_buffer_size);
 
@@ -640,15 +689,10 @@ RenderingServerTypes::SurfaceData MeshStorage::mesh_get_surface(RID p_mesh, int 
 		sd.skin_data = Utilities::buffer_get_data(GL_ARRAY_BUFFER, s.skin_buffer, s.skin_buffer_size);
 	}
 
-	sd.vertex_count = s.vertex_count;
-	sd.index_count = s.index_count;
-	sd.primitive = s.primitive;
-
 	if (sd.index_count) {
 		sd.index_data = Utilities::buffer_get_data(GL_ELEMENT_ARRAY_BUFFER, s.index_buffer, s.index_buffer_size);
 	}
 
-	sd.aabb = s.aabb;
 	for (uint32_t i = 0; i < s.lod_count; i++) {
 		RenderingServerTypes::SurfaceData::LOD lod;
 		lod.edge_length = s.lods[i].edge_length;
@@ -656,17 +700,12 @@ RenderingServerTypes::SurfaceData MeshStorage::mesh_get_surface(RID p_mesh, int 
 		sd.lods.push_back(lod);
 	}
 
-	sd.bone_aabbs = s.bone_aabbs;
-	sd.mesh_to_skeleton_xform = s.mesh_to_skeleton_xform;
-
 	if (mesh->blend_shape_count) {
 		sd.blend_shape_data = Vector<uint8_t>();
 		for (uint32_t i = 0; i < mesh->blend_shape_count; i++) {
 			sd.blend_shape_data.append_array(Utilities::buffer_get_data(GL_ARRAY_BUFFER, s.blend_shapes[i].vertex_buffer, s.vertex_buffer_size));
 		}
 	}
-
-	sd.uv_scale = s.uv_scale;
 
 	return sd;
 }
