@@ -33,3 +33,7 @@ Same views and bench build, two-core cloud machine, paused simulation, blocks or
 Fifteen of sixteen medians fell, with a median change of −5.7%. The host was noisy and blocks overlapped in most runs, so treat individual percentages as rough.
 
 No GPU, Windows, macOS, mobile, web, multiview or lightmap run has been made. This is not an FPS result.
+
+## Radeon comparison
+
+The game's [pickup route](https://github.com/yeager/harbortownrollabout/blob/main/docs/test-reviews/fitted-road-20270102.md#pickup-route) compared `84f437b4` with the pinned engine on an integrated Radeon under Weston. Images matched. Three road sections were faster and three slower, so the software result above has not been shown to help on a GPU.

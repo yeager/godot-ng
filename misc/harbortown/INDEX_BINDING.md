@@ -34,3 +34,9 @@ Method as in [UNIFORM_REUSE.md](UNIFORM_REUSE.md), against `70aa3b7b8`, game `71
 All sixteen medians fell, with a median change of −6.0%. An earlier reversed night west avenue run overlapped with compiler jobs, showed +7.7% and was replaced; a second repeat measured −7.2%. Blocks overlapped in about half the runs on this two-core host, so individual percentages are rough.
 
 No GPU, Windows, macOS, mobile, web or multiview run has been made. This is not an FPS result.
+
+## Radeon comparison
+
+The game's [pickup route](https://github.com/yeager/harbortownrollabout/blob/main/docs/test-reviews/fitted-road-20270102.md#pickup-route) compared `84f437b4` with the pinned engine on an integrated Radeon under Weston. Images matched. Three road sections were faster and three slower, so the software result above has not been shown to help on a GPU.
+
+Two `index_binding_probe.gd` runs on that machine stalled after writing the last image. The cause is unknown. The probe then finished 79 of 79 runs on later engines with Mesa llvmpipe: 39 under Xvfb and 40 under Weston with Xwayland, with and without a separate render thread.
